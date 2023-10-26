@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
-import 'package:chatgpt/widgets/chat_screen.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+
+import 'widgets/chat_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  runApp(const ProviderScope(
+    child: MyApp(),
+  ));
 }
 
 class MyApp extends StatelessWidget {

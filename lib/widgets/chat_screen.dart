@@ -1,34 +1,30 @@
 import 'package:flutter/material.dart';
 
-import 'package:chatgpt/models/message.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-final List<Message> messages = [
-  Message(content: "Hello", isUser: true, timestamp: DateTime.now()),
-  Message(content: "How are you?", isUser: false, timestamp: DateTime.now()),
-  Message(
-      content: "Fine,Thank you. And you?",
-      isUser: true,
-      timestamp: DateTime.now()),
-  Message(content: "I am fine.", isUser: false, timestamp: DateTime.now()),
-];
+import '../models/message.dart';
+import '../states/message_state.dart';
 
-class ChatScreen extends StatelessWidget {
+class ChatScreen extends HookConsumerWidget {
   ChatScreen({super.key});
 
   final _textController = TextEditingController();
 
-  void _sendMessage(String content) {
+  void _sendMessage(WidgetRef ref, String content) {
+    // 增加WidgetRef
     final message = Message(
       content: content,
       isUser: true,
       timestamp: DateTime.now(),
     );
-    messages.add(message);
+    ref.read(messageProvider.notifier).addMessage(message);
     _textController.clear();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final messages = ref.watch(messageProvider); // 获取数据
+
     return Scaffold(
       appBar: AppBar(title: const Text("Chat")),
       body: Padding(
@@ -51,7 +47,7 @@ class ChatScreen extends StatelessWidget {
                 suffixIcon: IconButton(
                   onPressed: () {
                     if (_textController.text.isNotEmpty) {
-                      _sendMessage(_textController.text);
+                      _sendMessage(ref, _textController.text);
                     }
                   },
                   icon: const Icon(Icons.send),
