@@ -40,6 +40,9 @@ dependencies:
   openai_api: ^0.1.2
   envied: ^0.3.0+3
   logger: ^2.0.2+1
+  uuid: ^4.1.0
+  freezed_annotation: ^2.4.1
+  json_annotation: ^4.8.1
 
 dev_dependencies:
   flutter_test:
@@ -55,6 +58,8 @@ dev_dependencies:
   riverpod_lint: ^2.1.1
   envied_generator: ^0.3.0+3
   build_runner: ^2.4.6
+  freezed: ^2.4.5
+  json_serializable: ^6.7.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
