@@ -42,7 +42,8 @@ void _sendMessage(WidgetRef ref, TextEditingController controller) {
     isUser: true,
     timestamp: DateTime.now(),
   );
-  ref.read(messageProvider.notifier).addMessage(message); // 添加消息
+  // ref.read(messageProvider.notifier).addMessage(message); // 添加消息
+  ref.read(messageProvider.notifier).upsertMessage(message); // 添加消息
   controller.clear();
   _requestChatGPT(ref, content);
 }

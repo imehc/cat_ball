@@ -1,9 +1,9 @@
-import 'package:chatgpt/widgets/chat_message_list.dart';
 import 'package:flutter/material.dart';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../models/message.dart';
+import 'chat_message_list.dart';
 import 'message_content.dart';
 import 'user_input.dart';
 
