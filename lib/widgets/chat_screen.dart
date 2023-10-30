@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../models/message.dart';
+import 'message_content.dart';
 import 'user_input.dart';
 
 class ChatScreen extends HookConsumerWidget {
@@ -46,8 +47,8 @@ class MessageItem extends StatelessWidget {
         // 解决的Text过长
         Flexible(
           child: Container(
-            margin: const EdgeInsets.only(top: 12),
-            child: Text(message.content),
+            margin: const EdgeInsets.only(right: 48),
+            child: MessageContent(message: message),
           ),
         )
       ],
