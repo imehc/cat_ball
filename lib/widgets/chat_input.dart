@@ -1,5 +1,4 @@
 import 'package:chatgpt/models/session.dart';
-import 'package:chatgpt/states/session_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -8,10 +7,11 @@ import '../injection.dart';
 import '../models/message.dart';
 import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
+import '../states/session_state.dart';
 
-class UserInput extends HookConsumerWidget {
+class ChatInput extends HookConsumerWidget {
   /// 输入框
-  const UserInput({super.key});
+  const ChatInput({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -40,10 +40,11 @@ void _sendMessage(WidgetRef ref, TextEditingController controller) async {
   final content = controller.text;
   final message = _createMessage(content);
 
+  final uiState = ref.watch(chatUiProvider);
   var active = ref.watch(activeSessionProvider);
   var sessionId = active?.id ?? 0;
   if (sessionId <= 0) {
-    active = Session(title: content);
+    active = Session(title: content, model: uiState.model);
     active = await ref
         .read(sessionStateNotifierProvider.notifier)
         .upsertSession(active);
@@ -56,22 +57,28 @@ void _sendMessage(WidgetRef ref, TextEditingController controller) async {
       .read(messageProvider.notifier)
       .upsertMessage(message.copyWith(sessionId: sessionId)); // 添加消息
   controller.clear();
-  _requestChatGPT(ref, content, sessionId: sessionId);
+  _requestChatGPT(ref, sessionId: sessionId);
 }
 
 void _requestChatGPT(
-  WidgetRef ref,
-  String content, {
+  WidgetRef ref, {
   int? sessionId,
 }) async {
+  final uiState = ref.watch(chatUiProvider);
   ref.read(chatUiProvider.notifier).setRequestLoading(true);
+  final messages = ref.watch(activeSessionMessagesProvider);
+  final activeSession = ref.watch(activeSessionProvider);
   try {
     final id = uuid.v4();
-    await chatgpt.streamChat(content, onSuccess: (text) {
-      final message =
-          _createMessage(text, id: id, isUser: false, sessionId: sessionId);
-      ref.read(messageProvider.notifier).upsertMessage(message);
-    });
+    await chatgpt.streamChat(
+      messages,
+      model: activeSession?.model.value ?? uiState.model.value,
+      onSuccess: (text) {
+        final message =
+            _createMessage(text, id: id, isUser: false, sessionId: sessionId);
+        ref.read(messageProvider.notifier).upsertMessage(message);
+      },
+    );
   } catch (err) {
     logger.e("requestChatGPT error: $err");
   } finally {

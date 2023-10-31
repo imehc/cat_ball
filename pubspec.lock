@@ -186,7 +186,7 @@ packages:
     source: hosted
     version: "4.7.0"
   collection:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: collection
       sha256: f092b211a4319e98e5ff58223576de6c2803db36221657b46c82574721240687
@@ -379,6 +379,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  flutter_tiktoken:
+    dependency: "direct main"
+    description:
+      name: flutter_tiktoken
+      sha256: a9fa91490c627e630d7feaefc0d6ade6fa56f21c4338a4a7bab9eadcbb07164f
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.1"
   flutter_web_plugins:
     dependency: transitive
     description: flutter

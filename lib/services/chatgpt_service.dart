@@ -1,34 +1,39 @@
+import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 import 'package:openai_api/openai_api.dart';
 
 import '../env/env.dart';
+import '../models/message.dart';
+import '../models/session.dart';
 
 class ChatGPTService {
   final client = OpenaiClient(
     config: OpenaiConfig(
       apiKey: Env.apiKey,
-      // 如果有自建OpenAI服务请设置这里，如果你自己的代理服务器不太稳定，这里可以配置为 https://openai.proxy.dev/v1
       baseUrl: Env.baseUrl,
-      // 代理服务地址，比如 clashx，你可以使用 http://127.0.0.1:7890
       httpProxy: Env.httpProxy,
     ),
   );
 
   Future<ChatCompletionResponse> sendChat(String content) async {
-    final request = ChatCompletionRequest(
-      model: Models.gpt3_5Turbo,
-      messages: [ChatMessage(role: ChatMessageRole.user, content: content)],
-    );
+    final request =
+        ChatCompletionRequest(model: Model.gpt3_5Turbo.value, messages: [
+      ChatMessage(
+        content: content,
+        role: ChatMessageRole.user,
+      )
+    ]);
     return await client.sendChatCompletion(request);
   }
 
-  Future<dynamic> streamChat(
-    String content, {
+  Future streamChat(
+    List<Message> messages, {
     Function(String text)? onSuccess,
+    String model = Models.gpt3_5Turbo,
   }) async {
     final request = ChatCompletionRequest(
-      model: Models.gpt3_5Turbo,
+      model: model,
       stream: true,
-      messages: [ChatMessage(role: ChatMessageRole.user, content: content)],
+      messages: messages.toChatMessages().limitMessages(),
     );
     return await client.sendChatCompletionStream(
       request,
@@ -39,5 +44,40 @@ class ChatGPTService {
         }
       },
     );
+  }
+}
+
+final maxTokens = {
+  Models.gpt3_5Turbo: 4096,
+  Models.gpt4: 8192,
+};
+
+extension on List<ChatMessage> {
+  List<ChatMessage> limitMessages({String model = Models.gpt3_5Turbo}) {
+    assert(maxTokens[model] != null, 'Model not supported');
+    var messages = <ChatMessage>[];
+    final encoding = encodingForModel(model);
+    final maxToken = maxTokens[model]!;
+    var count = 0;
+    if (isEmpty) return messages;
+    for (var i = length - 1; i >= 0; i--) {
+      final m = this[i];
+      count = count + encoding.encode(m.role.toString() + m.content!).length;
+      if (count <= maxToken) {
+        messages.insert(0, m);
+      }
+    }
+    return messages;
+  }
+}
+
+extension on List<Message> {
+  List<ChatMessage> toChatMessages() {
+    return map(
+      (e) => ChatMessage(
+        content: e.content,
+        role: e.isUser ? ChatMessageRole.user : ChatMessageRole.assistant,
+      ),
+    ).toList();
   }
 }

@@ -12,3 +12,7 @@ final logger = Logger(level: kDebugMode ? Level.trace : Level.info);
 const uuid = Uuid();
 
 late AppDatabase db;
+
+setupDatabse() async {
+  db = await initDatabase();
+}
