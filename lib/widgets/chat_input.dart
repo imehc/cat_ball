@@ -10,8 +10,81 @@ import '../states/message_state.dart';
 import '../states/session_state.dart';
 
 class ChatInput extends HookConsumerWidget {
-  /// 输入框
   const ChatInput({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final voiceMode = useState(false);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => voiceMode.value = !voiceMode.value,
+            icon: Icon(voiceMode.value ? Icons.keyboard : Icons.keyboard_voice),
+          ),
+          Expanded(
+            child: voiceMode.value ? const AudioInput() : const TextInput(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AudioInput extends HookConsumerWidget {
+  const AudioInput({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final recording = useState(false);
+    final transcripting = useState(false);
+    final uiState = ref.watch(chatUiProvider);
+
+    return transcripting.value || uiState.requestLoading
+        ? ElevatedButton(
+            onPressed: null,
+            child:
+                Text(transcripting.value ? "Transcripting..." : "Loading..."),
+          )
+        : GestureDetector(
+            onLongPressStart: (details) {
+              recording.value = true;
+              recorder.start();
+            },
+            onLongPressEnd: (details) async {
+              recording.value = false;
+              final path = await recorder.stop();
+              if (path != null) {
+                try {
+                  transcripting.value = true;
+                  final text = await chatgpt.speechToText(path);
+                  transcripting.value = false;
+                  if (text.trim().isNotEmpty) {
+                    __sendMessage(ref, text);
+                  }
+                } catch (err) {
+                  logger.e("err: $err");
+                  transcripting.value = false;
+                }
+              }
+            },
+            onLongPressCancel: () {
+              recording.value = false;
+              recorder.stop();
+            },
+            child: ElevatedButton(
+              onPressed: () {},
+              child: Text(recording.value ? 'Recording...' : 'Hold to speak'),
+            ),
+          );
+  }
+}
+
+class TextInput extends HookConsumerWidget {
+  /// 输入框
+  const TextInput({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -36,15 +109,21 @@ class ChatInput extends HookConsumerWidget {
   }
 }
 
-void _sendMessage(WidgetRef ref, TextEditingController controller) async {
+_sendMessage(WidgetRef ref, TextEditingController controller) async {
   final content = controller.text;
-  final message = _createMessage(content);
+  controller.clear();
+  return __sendMessage(ref, content);
+}
 
+__sendMessage(WidgetRef ref, String content) async {
+  Message message = _createMessage(content);
   final uiState = ref.watch(chatUiProvider);
   var active = ref.watch(activeSessionProvider);
+
   var sessionId = active?.id ?? 0;
   if (sessionId <= 0) {
     active = Session(title: content, model: uiState.model);
+    // final id = await db.sessionDao.upsertSession(active);
     active = await ref
         .read(sessionStateNotifierProvider.notifier)
         .upsertSession(active);
@@ -53,10 +132,11 @@ void _sendMessage(WidgetRef ref, TextEditingController controller) async {
         .read(sessionStateNotifierProvider.notifier)
         .setActiveSession(active.copyWith(id: sessionId));
   }
-  ref
-      .read(messageProvider.notifier)
-      .upsertMessage(message.copyWith(sessionId: sessionId)); // 添加消息
-  controller.clear();
+
+  ref.read(messageProvider.notifier).upsertMessage(
+        message.copyWith(sessionId: sessionId),
+      ); // 添加消息
+
   _requestChatGPT(ref, sessionId: sessionId);
 }
 

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import 'data/database.dart';
 import 'services/chatgpt_service.dart';
+import 'services/record.dart';
 
 final chatgpt = ChatGPTService();
 
@@ -16,3 +17,5 @@ late AppDatabase db;
 setupDatabse() async {
   db = await initDatabase();
 }
+
+final recorder = RecordService();

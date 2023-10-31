@@ -2,6 +2,7 @@ import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 import 'package:openai_api/openai_api.dart';
 
 import '../env/env.dart';
+import '../injection.dart';
 import '../models/message.dart';
 import '../models/session.dart';
 
@@ -44,6 +45,13 @@ class ChatGPTService {
         }
       },
     );
+  }
+
+  Future<String> speechToText(String path) async {
+    final res =
+        await client.createTrascription(TranscriptionRequest(file: path));
+    logger.t(res);
+    return res.text;
   }
 }
 
