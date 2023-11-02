@@ -10,6 +10,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await TiktokenDataProcessCenter().initata();
   await setupDatabse();
+  await chatgpt.loadConfig();
   runApp(const ProviderScope(
     child: MyApp(),
   ));

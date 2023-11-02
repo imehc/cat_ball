@@ -29,6 +29,12 @@ class ChatScreen extends HookConsumerWidget {
           ),
           IconButton(
             onPressed: () {
+              GoRouter.of(context).push('/settings');
+            },
+            icon: const Icon(Icons.settings),
+          ),
+          IconButton(
+            onPressed: () {
               ref
                   .read(sessionStateNotifierProvider.notifier)
                   .setActiveSession(null);
