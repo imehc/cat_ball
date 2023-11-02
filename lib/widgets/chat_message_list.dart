@@ -4,9 +4,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 
+import '../injection.dart';
 import '../markdown/latex.dart';
 import '../models/message.dart';
 import '../states/message_state.dart';
+import 'typing_cursor.dart';
 
 class ChatMessageList extends HookConsumerWidget {
   /// 消息聊天列表
@@ -20,6 +22,8 @@ class ChatMessageList extends HookConsumerWidget {
     ref.listen(activeSessionMessagesProvider, (previous, next) {
       Future.delayed(const Duration(milliseconds: 50), () {
         listController.jumpTo(listController.position.maxScrollExtent);
+        logger.t(
+            "jump to bottom......${listController.position.maxScrollExtent}");
       });
     });
 
@@ -47,11 +51,13 @@ class ReceivedMessageItem extends StatelessWidget {
   final Message message;
   final Color backgroundColor;
   final double radius;
+  final bool typing;
   const ReceivedMessageItem({
     super.key,
     required this.message,
     this.backgroundColor = Colors.white,
     this.radius = 8,
+    this.typing = false,
   });
 
   @override
@@ -80,7 +86,7 @@ class ReceivedMessageItem extends StatelessWidget {
             ),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             margin: const EdgeInsets.only(right: 48),
-            child: MessageContent(message: message),
+            child: MessageContent(message: message, typing: typing),
           ),
         ),
       ],
@@ -133,21 +139,26 @@ class SendMessageItem extends StatelessWidget {
 }
 
 class MessageContent extends StatelessWidget {
+  final Message message;
+  final bool typing;
+
   const MessageContent({
     super.key,
     required this.message,
+    this.typing = false,
   });
-
-  final Message message;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: MarkdownGenerator(
-        generators: [latexGenerator],
-        inlineSyntaxList: [LatexSyntax()],
-      ).buildWidgets(message.content),
+      children: [
+        ...MarkdownGenerator(
+          generators: [latexGenerator],
+          inlineSyntaxList: [LatexSyntax()],
+        ).buildWidgets(message.content),
+        if (typing) const TypingCursor(),
+      ],
     );
   }
 }

@@ -88,21 +88,34 @@ class TextInput extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chatUIState = ref.watch(chatUiProvider);
     final controller = useTextEditingController();
+    final uiState = ref.watch(chatUiProvider);
 
     return TextField(
       controller: controller,
       decoration: InputDecoration(
-        enabled: !chatUIState.requestLoading,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
         hintText: "Type a message", // 显示在输入框的文字
-        suffixIcon: IconButton(
-          onPressed: () {
-            if (controller.text.isNotEmpty) {
-              _sendMessage(ref, controller);
-            }
-          },
-          icon: const Icon(Icons.send),
+        suffixIcon: SizedBox(
+          width: 40,
+          child: uiState.requestLoading
+              ? const Center(
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  onPressed: () {
+                    // 这里处理发送事件
+                    if (controller.text.trim().isNotEmpty) {
+                      _sendMessage(ref, controller);
+                    }
+                  },
+                  icon: const Icon(Icons.send),
+                ),
         ),
       ),
     );
