@@ -46,6 +46,11 @@ app.*.map.json
 # env
 .env
 
-#generate
+# generate
 *.g.dart
 *.freezed.dart
+
+# build
+/packages/*
+!/packages/generate_mac_dmg
+!/packages/installer_background.png
