@@ -5,12 +5,14 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import 'injection.dart';
 import 'router.dart';
+import 'utils.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await TiktokenDataProcessCenter().initata();
   await setupDatabse();
   await chatgpt.loadConfig();
+  initWindow();
   runApp(const ProviderScope(
     child: MyApp(),
   ));
@@ -28,17 +30,8 @@ class MyApp extends StatelessWidget {
       title: 'ChatGPT',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        primaryColor: Colors.deepPurple,
       ),
     );
-    // return MaterialApp(
-    //   title: 'ChatGPT',
-    //   debugShowCheckedModeBanner: false,
-    //   theme: ThemeData(
-    //     // colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-    //     // primarySwatch: Colors.blue,
-    //     useMaterial3: true,
-    //   ),
-    //   home: const ChatScreen(),
-    // );
   }
 }

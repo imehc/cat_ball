@@ -1,10 +1,10 @@
-import 'package:chatgpt/models/session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../injection.dart';
 import '../models/message.dart';
+import '../models/session.dart';
 import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
 import '../states/session_state.dart';
@@ -22,7 +22,10 @@ class ChatInput extends HookConsumerWidget {
         children: [
           IconButton(
             onPressed: () => voiceMode.value = !voiceMode.value,
-            icon: Icon(voiceMode.value ? Icons.keyboard : Icons.keyboard_voice),
+            icon: Icon(
+              voiceMode.value ? Icons.keyboard : Icons.keyboard_voice,
+              color: Theme.of(context).primaryColor,
+            ),
           ),
           Expanded(
             child: voiceMode.value ? const AudioInput() : const TextInput(),

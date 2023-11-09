@@ -1,22 +1,34 @@
 import 'package:go_router/go_router.dart';
 
+import 'utils.dart';
 import 'widgets/chat_history.dart';
-import 'widgets/chat_screen.dart';
+import 'widgets/home_screen.dart';
 import 'widgets/settings_screen.dart';
 
-final router = GoRouter(
+final router = isDesktop() ? desktopRouter : mobileRouter;
+
+final mobileRouter = GoRouter(
   routes: [
     GoRoute(
       path: '/',
-      builder: (context, state) => const ChatScreen(),
+      builder: (context, state) => const HomeScreen(),
     ),
     GoRoute(
       path: '/history',
-      builder: (context, state) => const ChatHistory(),
+      builder: (context, state) => const ChatHistoryWindow(),
     ),
     GoRoute(
       path: '/settings',
-      builder: (context, state) => const SettingScreen(),
+      builder: (context, state) => const SettingsScreen(),
+    ),
+  ],
+);
+
+final desktopRouter = GoRouter(
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (context, state) => const DesktopHomeScreen(),
     ),
   ],
 );
