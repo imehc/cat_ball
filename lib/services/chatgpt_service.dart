@@ -18,7 +18,9 @@ class ChatGPTService {
     final settings = await Settings.load();
     client.updateConfig(client.config.copyWith(
       apiKey: settings.apiKey,
+      // 镜像站 https://openai.mignsin.workers.dev
       baseUrl: settings.baseUrl,
+      // http://127.0.0.1:7890
       httpProxy: settings.httpProxy,
     ));
   }

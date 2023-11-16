@@ -69,8 +69,10 @@ Future<String?> showEditor(
         ),
         TextButton(
           onPressed: () {
+            // 注意不要直接传回 controller.text，可能会导致空值
+            final text = controller.text;
             controller.clear();
-            Navigator.of(context).pop(controller.text);
+            Navigator.of(context).pop(text);
           },
           child: const Text('OK'),
         ),
