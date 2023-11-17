@@ -1,0 +1,39 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:chatgpt/models/session.dart';
+import 'package:chatgpt/data/dao/session_dao.dart';
+import 'package:chatgpt/data/database.dart';
+
+void main() {
+  late AppDatabase db;
+  late SessionDao sessionDao;
+
+  setUp(() async {
+    db = await $FloorAppDatabase.inMemoryDatabaseBuilder().build();
+    sessionDao = db.sessionDao;
+  });
+
+  // 插入对话测试
+  test("create session", () async {
+    final session = Session(title: 'hello', model: Model.gpt3_5Turbo);
+    final r = await sessionDao.upsertSession(session);
+    expect(r, 1);
+    final s = await sessionDao.findSessionById(r);
+    expect(
+        s,
+        isA<Session>()
+            .having((p0) => p0.id, 'id不正确', equals(1))
+            .having((p0) => p0.title, 'title不正确', session.title));
+  });
+
+  // 删除对话测试
+  test('delete session', () async {
+    final session = Session(title: 'hello', model: Model.gpt3_5Turbo);
+    final r = await sessionDao.upsertSession(session);
+    expect(r, isNotNull);
+    await sessionDao.deleteSession(session.copyWith(id: r));
+
+    final s = await sessionDao.findSessionById(r);
+    expect(s, isNull);
+  });
+}

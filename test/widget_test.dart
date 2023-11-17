@@ -1,30 +1,48 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:chatgpt/intl.dart';
+import 'package:chatgpt/models/session.dart';
+import 'package:chatgpt/widgets/chat_gpt_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:chatgpt/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
+  testWidgets('GptModel Dropdown', (WidgetTester tester) async {
     // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+    const dropdown = GptModel(
+      active: null,
+    );
+    await tester.pumpWidget(const MaterialApp(
+      supportedLocales: AppIntl.supportedLocales,
+      localizationsDelegates: AppIntl.localizationsDelegates,
+      home: Scaffold(
+        body: SizedBox(
+          height: 32,
+          child: dropdown,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('GPT-3.5'), findsOneWidget);
+    expect(find.byType(DropdownMenuItem<Model>), findsWidgets);
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  testWidgets('GptModel value', (WidgetTester tester) async {
+    // Build our app and trigger a frame.
+    const dropdown = GptModel(
+      active: Model.gpt4,
+    );
+    await tester.pumpWidget(const MaterialApp(
+      supportedLocales: AppIntl.supportedLocales,
+      localizationsDelegates: AppIntl.localizationsDelegates,
+      home: Scaffold(
+        body: SizedBox(
+          height: 32,
+          child: dropdown,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('GPT-3.5'), findsNothing);
+    expect(find.byType(DropdownMenuItem<Model>), findsNothing);
+    expect(find.text('GPT-4'), findsOneWidget);
   });
 }
