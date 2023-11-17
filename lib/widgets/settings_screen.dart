@@ -22,10 +22,52 @@ class SettingsWindow extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final items = ref.watch(settingListProvider);
     final controller = useTextEditingController();
+    final appTheme = ref.watch(settingStateProvider).valueOrNull?.appTheme ??
+        ThemeMode.system;
 
     return ListView.separated(
       itemBuilder: (context, index) {
         final item = items[index];
+
+        if (index == 3) {
+          return ListTile(
+            title: Text(item.title),
+            subtitle: Row(
+              children: [
+                RadioMenuButton(
+                  value: ThemeMode.system,
+                  groupValue: appTheme,
+                  onChanged: (v) {
+                    ref
+                        .read(settingStateProvider.notifier)
+                        .setThemeMode(ThemeMode.system);
+                  },
+                  child: const Text('System'),
+                ),
+                RadioMenuButton(
+                  value: ThemeMode.light,
+                  groupValue: appTheme,
+                  onChanged: (v) {
+                    ref
+                        .read(settingStateProvider.notifier)
+                        .setThemeMode(ThemeMode.light);
+                  },
+                  child: const Text('Light'),
+                ),
+                RadioMenuButton(
+                  value: ThemeMode.dark,
+                  groupValue: appTheme,
+                  onChanged: (v) {
+                    ref
+                        .read(settingStateProvider.notifier)
+                        .setThemeMode(ThemeMode.dark);
+                  },
+                  child: const Text('Dark'),
+                ),
+              ],
+            ),
+          );
+        }
         return ListTile(
           title: Text(item.title),
           subtitle: Text(item.subtitle ?? 'Unknow'),

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -12,6 +13,7 @@ abstract class Settings with _$Settings {
     String? apiKey,
     String? httpProxy,
     String? baseUrl,
+    @Default(ThemeMode.system) ThemeMode appTheme,
   }) = _Settings;
 
   static Future<Settings> load() async {
@@ -19,11 +21,14 @@ abstract class Settings with _$Settings {
     final baseUrl = await localStorage.getItem<String>(SettingKey.baseUrl.name);
     final httpProxy =
         await localStorage.getItem<String>(SettingKey.httpProxy.name);
+    final appTheme = await localStorage.getItem(SettingKey.appTheme.name) ??
+        ThemeMode.system.index;
 
     return Settings(
       apiKey: apiKey,
       baseUrl: baseUrl,
       httpProxy: httpProxy,
+      appTheme: ThemeMode.values[appTheme],
     );
   }
 }
@@ -64,12 +69,23 @@ class SettingState extends _$SettingState {
       return settings.copyWith(httpProxy: httpProxy);
     });
   }
+
+  Future<void> setThemeMode(ThemeMode theme) async {
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(() async {
+      await localStorage.setItem(SettingKey.appTheme.name, theme.index);
+      final settings = state.valueOrNull ?? const Settings();
+      chatgpt.loadConfig();
+      return settings.copyWith(appTheme: theme);
+    });
+  }
 }
 
 enum SettingKey {
   apiKey,
   baseUrl,
   httpProxy,
+  appTheme,
 }
 
 @freezed
@@ -78,6 +94,7 @@ class SettingItem with _$SettingItem {
     required SettingKey key,
     required String title,
     String? subtitle,
+    dynamic value,
     @Default(false) bool multiline,
     required String hint,
   }) = _SettingItem;
@@ -105,6 +122,12 @@ List<SettingItem> settingList(SettingListRef ref) {
       title: 'HTTP Proxy',
       subtitle: settings?.httpProxy,
       hint: 'Please input HTTP Proxy',
+    ),
+    SettingItem(
+      key: SettingKey.appTheme,
+      title: 'App Theme',
+      hint: 'app theme',
+      value: settings?.appTheme,
     ),
   ];
 }

@@ -13,6 +13,7 @@ import '../states/message_state.dart';
 import '../states/session_state.dart';
 import '../tool/file.dart';
 import '../tool/share.dart';
+import '../theme.dart';
 import '../utils.dart';
 import 'typing_cursor.dart';
 
@@ -42,10 +43,14 @@ class ChatMessageList extends HookConsumerWidget {
         return msg.isUser
             ? SendMessageItem(
                 message: msg,
-                backgroundColor: const Color(0xFF8FE869),
+                backgroundColor: isDarkMode(context)
+                    ? const Color(0xFF28B561)
+                    : const Color(0xFF8FE869),
               )
             : ReceivedMessageItem(
                 message: msg,
+                backgroundColor:
+                    isDarkMode(context) ? Colors.black : Colors.white,
                 typing: index == messages.length - 1 && uiState.requestLoading,
               );
       },
@@ -138,11 +143,7 @@ class SendMessageItem extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         const CircleAvatar(
-          backgroundColor: Colors.deepPurple,
-          child: Text(
-            'A',
-            style: TextStyle(color: Colors.white),
-          ),
+          child: Text('A'),
         ),
       ],
     );
@@ -161,13 +162,20 @@ class MessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final config = isDarkMode(context)
+        ? MarkdownConfig.darkConfig
+        : MarkdownConfig.defaultConfig;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ...MarkdownGenerator(
           generators: [latexGenerator],
           inlineSyntaxList: [LatexSyntax()],
-        ).buildWidgets(message.content),
+        ).buildWidgets(
+          message.content,
+          config: config,
+        ),
         if (typing) const TypingCursor(),
       ],
     );

@@ -116,9 +116,18 @@ class NewChatButton extends HookConsumerWidget {
                 .read(sessionStateNotifierProvider.notifier)
                 .setActiveSession(null);
           },
-          icon: const Icon(Icons.add, size: 16),
+          icon: const Icon(Icons.add),
           label: const Text('New Chat'),
           style: ButtonStyle(
+            textStyle: MaterialStateProperty.all(
+              Theme.of(context).textTheme.titleMedium,
+            ),
+            iconSize:
+                MaterialStateProperty.all(Theme.of(context).iconTheme.size),
+            iconColor: MaterialStateProperty.all(
+                Theme.of(context).textTheme.titleMedium?.color),
+            foregroundColor: MaterialStateProperty.all(
+                Theme.of(context).textTheme.titleMedium?.color),
             alignment: Alignment.centerLeft,
             shape: MaterialStateProperty.all(
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

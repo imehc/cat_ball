@@ -24,7 +24,6 @@ class ChatInput extends HookConsumerWidget {
             onPressed: () => voiceMode.value = !voiceMode.value,
             icon: Icon(
               voiceMode.value ? Icons.keyboard : Icons.keyboard_voice,
-              color: Theme.of(context).primaryColor,
             ),
           ),
           Expanded(

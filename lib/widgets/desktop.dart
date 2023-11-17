@@ -10,7 +10,7 @@ class DesktopWindow extends StatelessWidget {
     return WindowBorder(
       color: Colors.grey,
       child: Container(
-        color: const Color(0xFFF6F6F6),
+        color: Theme.of(context).scaffoldBackgroundColor,
         child: Stack(
           children: [
             child,

@@ -1,10 +1,12 @@
+import 'package:chatgpt/states/settings_state.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 
+import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import 'injection.dart';
 import 'router.dart';
+import 'theme.dart';
 import 'utils.dart';
 
 void main() async {
@@ -18,20 +20,20 @@ void main() async {
   ));
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends HookConsumerWidget {
   const MyApp({super.key});
 
   // This widget is the root of your application.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingStateProvider).valueOrNull?.appTheme;
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      routerConfig: router,
       title: 'ChatGPT',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-        primaryColor: Colors.deepPurple,
-      ),
+      theme: lightThemeData,
+      darkTheme: darkThemeData,
+      themeMode: settings,
+      routerConfig: router,
     );
   }
 }
