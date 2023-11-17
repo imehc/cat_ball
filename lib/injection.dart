@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import 'data/database.dart';
 import 'services/chatgpt_service.dart';
+import 'services/export_service.dart';
 import 'services/local_store.dart';
 import 'services/record.dart';
 
@@ -22,3 +23,5 @@ setupDatabse() async {
 final recorder = RecordService();
 
 final localStorage = LocalStoreService();
+
+final exportService = ExportService();

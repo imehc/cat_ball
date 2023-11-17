@@ -3,21 +3,29 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
+import 'package:screenshot/screenshot.dart';
 
 import '../injection.dart';
 import '../markdown/latex.dart';
 import '../models/message.dart';
+import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
+import '../states/session_state.dart';
+import '../tool/file.dart';
+import '../tool/share.dart';
+import '../utils.dart';
 import 'typing_cursor.dart';
 
 class ChatMessageList extends HookConsumerWidget {
+  final ScrollController listController;
+
   /// 消息聊天列表
-  const ChatMessageList({super.key});
+  const ChatMessageList({super.key, required this.listController});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final messages = ref.watch(activeSessionMessagesProvider);
-    final listController = useScrollController();
+    final uiState = ref.watch(chatUiProvider);
 
     ref.listen(activeSessionMessagesProvider, (previous, next) {
       Future.delayed(const Duration(milliseconds: 50), () {
@@ -36,7 +44,10 @@ class ChatMessageList extends HookConsumerWidget {
                 message: msg,
                 backgroundColor: const Color(0xFF8FE869),
               )
-            : ReceivedMessageItem(message: msg);
+            : ReceivedMessageItem(
+                message: msg,
+                typing: index == messages.length - 1 && uiState.requestLoading,
+              );
       },
       separatorBuilder: (context, index) => const Divider(
         height: 16,
@@ -182,5 +193,90 @@ class Triangle extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) {
     return false;
+  }
+}
+
+class ChatMessageListWidget extends HookConsumerWidget {
+  const ChatMessageListWidget({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(activeSessionProvider);
+    final scrollController = useScrollController();
+    final screenshotController = ScreenshotController();
+    final chatListKey = GlobalKey();
+
+    return Column(
+      key: chatListKey,
+      children: [
+        Expanded(
+            child: Screenshot(
+          controller: screenshotController,
+          child: ChatMessageList(listController: scrollController),
+        )),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              onPressed: () async {
+                if (active == null) return;
+                if (isDesktop()) {
+                  final path = await saveAs(fileName: "${active.title}.md");
+                  if (path == null) return;
+                  exportService.exportMarkdown(active, path: path);
+                } else {
+                  final output = await exportService.exportMarkdown(active);
+                  if (output == null) return;
+                  shareFiles([output]);
+                }
+              },
+              icon: const Icon(Icons.text_snippet),
+            ),
+            IconButton(
+              onPressed: () async {
+                if (active == null) return;
+                // 截取当前可视内容
+                // final docDir = await getApplicationDocumentsDirectory();
+                // screenshotController.captureAndSave(docDir.path);
+
+                // 截取全部
+                final renderbox = chatListKey.currentContext!.findRenderObject()
+                    as RenderBox; // 获取渲染组件宽度
+                // listview滚动到底部
+                scrollController.animateTo(
+                  scrollController.position.maxScrollExtent,
+                  duration: const Duration(milliseconds: 500),
+                  curve: Curves.linear,
+                );
+                // 计算 listview 所有的高度
+                final height = scrollController.position.maxScrollExtent +
+                    scrollController.position.viewportDimension;
+
+                if (isDesktop()) {
+                  final path = await saveAs(fileName: "${active.title}.png");
+                  if (path == null) return;
+                  if (!context.mounted) return;
+                  exportService.exportImage(
+                    ref.context,
+                    active,
+                    targetSize: Size(renderbox.size.width + 32, height + 48),
+                    path: path,
+                  );
+                } else {
+                  final output = await exportService.exportImage(
+                    ref.context,
+                    active,
+                    targetSize: Size(renderbox.size.width + 32, height + 48),
+                  );
+                  if (output == null) return;
+                  shareFiles([output]);
+                }
+              },
+              icon: const Icon(Icons.image),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }

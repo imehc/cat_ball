@@ -27,7 +27,7 @@ class ChatScreen extends HookConsumerWidget {
               ref.read(chatUiProvider.notifier).model = model;
             },
           ),
-          const Expanded(child: ChatMessageList()),
+          const Expanded(child: ChatMessageListWidget()),
           const Divider(indent: 0, height: 16),
           const ChatInput(),
         ],

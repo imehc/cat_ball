@@ -57,6 +57,9 @@ dependencies:
   flutter_svg: ^2.0.9
   localstorage: ^4.0.1+4
   bitsdojo_window: ^0.1.5
+  screenshot: ^2.1.0
+  file_picker: ^5.2.10
+  share_plus: ^6.3.4
 
 dev_dependencies:
   flutter_test:
