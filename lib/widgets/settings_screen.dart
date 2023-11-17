@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../intl.dart';
 import '../states/settings_state.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -10,7 +11,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(AppIntl.of(context)!.settingsTitle)),
       body: const SettingsWindow(),
     );
   }
@@ -20,94 +21,181 @@ class SettingsWindow extends HookConsumerWidget {
   const SettingsWindow({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(settingListProvider);
+    return ListView(
+      children: const [
+        SettingItemApiKey(),
+        Divider(),
+        SettingItemHttpProxy(),
+        Divider(),
+        SettingItemOpenAiBase(),
+        Divider(),
+        SettingItemAppTheme(),
+        Divider(),
+        SettingItemLanguage(),
+      ],
+    );
+  }
+}
+
+class SettingItemApiKey extends HookConsumerWidget {
+  const SettingItemApiKey({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final title = AppIntl.of(context)!.settingsApiKeyTitle;
+    final hint = AppIntl.of(context)!.settingsApiKeyHint;
+    final settings = ref.watch(settingStateProvider).valueOrNull;
     final controller = useTextEditingController();
+
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(settings?.apiKey ?? ""), // sk-xxx
+      onTap: () async {
+        final text = await showEditor(
+          controller,
+          ref,
+          title,
+          text: settings?.apiKey,
+          hint: hint,
+        );
+        if (text == null) return;
+        ref.read(settingStateProvider.notifier).setApiKey(text);
+      },
+    );
+  }
+}
+
+class SettingItemHttpProxy extends HookConsumerWidget {
+  const SettingItemHttpProxy({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final title = AppIntl.of(context)!.settingsHttpProxyTitle;
+    final hint = AppIntl.of(context)!.settingsHttpProxyHint;
+    final settings = ref.watch(settingStateProvider).valueOrNull;
+    final controller = useTextEditingController();
+
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(settings?.httpProxy ?? ""), // http://localhost:7890
+      onTap: () async {
+        final text = await showEditor(
+          controller,
+          ref,
+          title,
+          text: settings?.httpProxy,
+          hint: hint,
+        );
+        if (text == null) return;
+        ref.read(settingStateProvider.notifier).setHttpProxy(text);
+      },
+    );
+  }
+}
+
+class SettingItemOpenAiBase extends HookConsumerWidget {
+  const SettingItemOpenAiBase({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final title = AppIntl.of(context)!.settingsApiBaseTitle;
+    final hint = AppIntl.of(context)!.settingsApiBaseHint;
+    final settings = ref.watch(settingStateProvider).valueOrNull;
+    final controller = useTextEditingController();
+
+    return ListTile(
+      title: Text(title),
+      subtitle:
+          Text(settings?.baseUrl ?? ""), // https://openai.mignsin.workers.dev
+      onTap: () async {
+        final text = await showEditor(
+          controller,
+          ref,
+          title,
+          text: settings?.baseUrl,
+          hint: hint,
+        );
+        if (text == null) return;
+        ref.read(settingStateProvider.notifier).setBaseUrl(text);
+      },
+    );
+  }
+}
+
+class SettingItemAppTheme extends HookConsumerWidget {
+  const SettingItemAppTheme({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final appTheme = ref.watch(settingStateProvider).valueOrNull?.appTheme ??
         ThemeMode.system;
 
-    return ListView.separated(
-      itemBuilder: (context, index) {
-        final item = items[index];
+    return ListTile(
+      title: Text(AppIntl.of(context)!.settingThemeLabel),
+      subtitle: Row(
+        children: [
+          (ThemeMode.system, AppIntl.of(context)!.themeSystem),
+          (ThemeMode.light, AppIntl.of(context)!.themeLight),
+          (ThemeMode.dark, AppIntl.of(context)!.themeDark),
+        ]
+            .map(
+              (e) => RadioMenuButton(
+                value: e.$1,
+                groupValue: appTheme,
+                onChanged: (v) {
+                  ref.read(settingStateProvider.notifier).setAppTheme(e.$1);
+                },
+                child: Text(e.$2),
+              ),
+            )
+            .toList(),
+      ),
+    );
+  }
+}
 
-        if (index == 3) {
-          return ListTile(
-            title: Text(item.title),
-            subtitle: Row(
-              children: [
-                RadioMenuButton(
-                  value: ThemeMode.system,
-                  groupValue: appTheme,
-                  onChanged: (v) {
-                    ref
-                        .read(settingStateProvider.notifier)
-                        .setThemeMode(ThemeMode.system);
-                  },
-                  child: const Text('System'),
-                ),
-                RadioMenuButton(
-                  value: ThemeMode.light,
-                  groupValue: appTheme,
-                  onChanged: (v) {
-                    ref
-                        .read(settingStateProvider.notifier)
-                        .setThemeMode(ThemeMode.light);
-                  },
-                  child: const Text('Light'),
-                ),
-                RadioMenuButton(
-                  value: ThemeMode.dark,
-                  groupValue: appTheme,
-                  onChanged: (v) {
-                    ref
-                        .read(settingStateProvider.notifier)
-                        .setThemeMode(ThemeMode.dark);
-                  },
-                  child: const Text('Dark'),
-                ),
-              ],
-            ),
-          );
-        }
-        return ListTile(
-          title: Text(item.title),
-          subtitle: Text(item.subtitle ?? 'Unknow'),
-          trailing: const Icon(Icons.arrow_forward_ios),
-          onTap: () async {
-            // 点击弹出编辑窗口
-            final text = await showEditor(controller, item, ref);
-            if (text == null || text.trim().isEmpty) return;
-            switch (item.key) {
-              case SettingKey.apiKey:
-                ref.read(settingStateProvider.notifier).setApiKey(text);
-                break;
-              case SettingKey.baseUrl:
-                ref.read(settingStateProvider.notifier).setBaseUrl(text);
-                break;
-              case SettingKey.httpProxy:
-                ref.read(settingStateProvider.notifier).setHttpProxy(text);
-                break;
-              default:
-                break;
-            }
-          },
-        );
-      },
-      separatorBuilder: (context, index) => const Divider(),
-      itemCount: items.length,
+class SettingItemLanguage extends HookConsumerWidget {
+  const SettingItemLanguage({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locale = ref.watch(settingStateProvider).valueOrNull?.locale;
+
+    return ListTile(
+      title: Text(AppIntl.of(context)!.settingThemeLabel),
+      subtitle: Row(
+        children: [
+          // 或者第三方元祖包 tuple
+          (null, AppIntl.of(context)!.lanSystem),
+          (const Locale('en'), AppIntl.of(context)!.lanEn),
+          (const Locale('zh'), AppIntl.of(context)!.lanZh),
+        ]
+            .map(
+              (e) => RadioMenuButton(
+                value: e.$1,
+                groupValue: locale,
+                onChanged: (v) {
+                  ref.read(settingStateProvider.notifier).setLocale(v);
+                },
+                child: Text(e.$2),
+              ),
+            )
+            .toList(),
+      ),
     );
   }
 }
 
 Future<String?> showEditor(
-    TextEditingController controller, SettingItem item, WidgetRef ref) async {
-  controller.text = item.subtitle ?? '';
+  TextEditingController controller,
+  WidgetRef ref,
+  String title, {
+  String? text,
+  String? hint,
+}) async {
+  controller.text = text ?? '';
   return await showDialog(
     context: ref.context,
     builder: (context) => AlertDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(AppIntl.of(context)!.cancel),
         ),
         TextButton(
           onPressed: () {
@@ -116,13 +204,13 @@ Future<String?> showEditor(
             controller.clear();
             Navigator.of(context).pop(text);
           },
-          child: const Text('OK'),
+          child: Text(AppIntl.of(context)!.ok),
         ),
       ],
-      title: Text(item.title),
+      title: Text(title),
       content: TextField(
         controller: controller,
-        decoration: InputDecoration(hintText: item.hint),
+        decoration: InputDecoration(hintText: hint),
       ),
     ),
   );

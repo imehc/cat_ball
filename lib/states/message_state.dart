@@ -47,7 +47,9 @@ final messageProvider =
 List<Message> activeSessionMessages(ActiveSessionMessagesRef ref) {
   final active =
       ref.watch(sessionStateNotifierProvider).valueOrNull?.activeSession;
-  final messages = ref.watch(messageProvider.select((value) =>
-      value.where((element) => element.sessionId == active?.id).toList()));
+  final messages = ref.watch(
+    messageProvider.select((value) =>
+        value.where((element) => element.sessionId == active?.id).toList()),
+  );
   return messages;
 }

@@ -3,6 +3,7 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../intl.dart';
 import '../models/session.dart';
 import '../states/session_state.dart';
 import '../utils.dart';
@@ -13,7 +14,9 @@ class ChatHistoryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('History')),
+      appBar: AppBar(
+        title: Text(AppIntl.of(context)!.chatHistoryTitle),
+      ),
       body: const ChatHistoryWindow(),
     );
   }
@@ -97,7 +100,7 @@ class ChatHistoryItem extends HookConsumerWidget {
                   onPressed: () {
                     _deleteConfirm(context, ref, i);
                   },
-                  icon: const Icon(Icons.delete),
+                  icon: const Icon(Icons.delete, color: Colors.redAccent),
                 ),
               ],
             ),
@@ -116,14 +119,14 @@ Future _deleteConfirm(
     context: context,
     builder: (context) {
       return AlertDialog(
-        title: const Text('Delete'),
-        content: const Text('Are you sure to delete?'),
+        title: Text(AppIntl.of(context)!.delete),
+        content: Text(AppIntl.of(context)!.deleteConfirm),
         actions: [
           TextButton(
             onPressed: () {
               Navigator.of(context).pop();
             },
-            child: const Text('Cancel'),
+            child: Text(AppIntl.of(context)!.cancel),
           ),
           TextButton(
             onPressed: () {
@@ -132,7 +135,10 @@ Future _deleteConfirm(
                   .deleteSession(session);
               Navigator.of(context).pop();
             },
-            child: const Text('Delete'),
+            child: Text(
+              AppIntl.of(context)!.delete,
+              style: const TextStyle(color: Colors.redAccent),
+            ),
           ),
         ],
       );

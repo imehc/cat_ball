@@ -5,6 +5,7 @@ import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import 'injection.dart';
+import 'intl.dart';
 import 'router.dart';
 import 'theme.dart';
 import 'utils.dart';
@@ -26,13 +27,16 @@ class MyApp extends HookConsumerWidget {
   // This widget is the root of your application.
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingStateProvider).valueOrNull?.appTheme;
+    final settings = ref.watch(settingStateProvider).valueOrNull;
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'ChatGPT',
       theme: lightThemeData,
       darkTheme: darkThemeData,
-      themeMode: settings,
+      themeMode: settings?.appTheme,
+      localizationsDelegates: AppIntl.localizationsDelegates,
+      supportedLocales: AppIntl.supportedLocales,
+      locale: settings?.locale,
       routerConfig: router,
     );
   }

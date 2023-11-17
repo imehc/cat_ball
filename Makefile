@@ -7,3 +7,6 @@ build-runner-watch:
 build-dmg:
 	# 打包dmg 需要安装create-dmg
 	cd ./packages && chmod +x generate_mac_dmg &&  ./generate_mac_dmg
+gen-l10n:
+	# 生成多语言文件,在 .dart_tool/flutter_gen/gen_l10n 可以看到生成的文件
+	flutter gen-l10n

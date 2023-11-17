@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
+import '../intl.dart';
 import '../models/session.dart';
 
 class GptModel extends HookWidget {
@@ -19,7 +20,7 @@ class GptModel extends HookWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Text('Model: '),
+        Text(AppIntl.of(context)!.modelSelectTitle),
         active == null
             ? DropdownButton(
                 items: [Model.gpt3_5Turbo, Model.gpt4].map((e) {
