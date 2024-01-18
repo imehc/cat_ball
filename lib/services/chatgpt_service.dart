@@ -59,7 +59,7 @@ class ChatGPTService {
 
   Future<String> speechToText(String path) async {
     final res =
-        await client.createTrascription(TranscriptionRequest(file: path));
+        await client.createTranscription(TranscriptionRequest(file: path));
     logger.t(res);
     return res.text;
   }
