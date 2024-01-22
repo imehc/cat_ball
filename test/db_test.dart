@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:chatgpt/models/session.dart';
-import 'package:chatgpt/data/dao/session_dao.dart';
-import 'package:chatgpt/data/database.dart';
+import 'package:cat_ball/models/session.dart';
+import 'package:cat_ball/data/dao/session_dao.dart';
+import 'package:cat_ball/data/database.dart';
 import 'package:openai_api/openai_api.dart';
 
 void main() {

@@ -19,14 +19,15 @@ gen-native-spalsh:
 
 gen-android-signing-mac:
 	# mac生成应用签名
-	keytool -genkey -v -keystore ~/chatgpt-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias chatgpt
+	keytool -genkey -v -keystore ~/catBall-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
 gen-android-signing-win:
 	# windows生成应用签名
-	keytool -genkey -v -keystore %userprofile%\chatgpt-keystore.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias chatgpt
+	keytool -genkey -v -keystore %userprofile%\catBall-keystore.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
 
 
 build-apk:
   # 安卓打包 安卓应用签名 https://developer.android.google.cn/studio/publish/app-signing?hl=zh-cn#sign-apk
+	# flutter build apk --target-platform android-arm64
 	flutter build apk --release
 build-dmg:
 	# 打包dmg 需要安装create-dmg

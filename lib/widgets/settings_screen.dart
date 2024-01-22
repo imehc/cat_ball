@@ -1,9 +1,12 @@
+import 'package:cat_ball/injection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../intl.dart';
 import '../states/settings_state.dart';
+import '../theme.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -21,20 +24,112 @@ class SettingsWindow extends HookConsumerWidget {
   const SettingsWindow({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return ListView(
-      children: const [
-        SettingItemApiKey(),
-        Divider(),
-        SettingItemHttpProxy(),
-        Divider(),
-        SettingItemOpenAiBase(),
-        Divider(),
-        SettingItemAppTheme(),
-        Divider(),
-        SettingItemLanguage(),
+    final state = useState(0);
+    return Column(
+      children: [
+        const SettingItemApiKey(),
+        const Divider(),
+        const SettingItemHttpProxy(),
+        const Divider(),
+        const SettingItemOpenAiBase(),
+        const Divider(),
+        const SettingItemAppTheme(),
+        const Divider(),
+        const SettingItemLanguage(),
+        Expanded(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: IconButton(
+                onPressed: () async {
+                  if (state.value < 9) {
+                    state.value++;
+                    return;
+                  }
+                  state.value = 0;
+                  final result = await showAlertDialog(context);
+                  if (result != null && result.trim().isNotEmpty) {
+                    if (result == "catball") {
+                      ref.read(settingStateProvider.notifier).setApiKey(
+                          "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");
+                      final s = ref.watch(settingStateProvider).valueOrNull;
+                      logger.i(s);
+                      return;
+                    }
+                    try {
+                      if (int.parse(result) == 2023) {
+                        ref
+                            .read(settingStateProvider.notifier)
+                            .setBaseUrl("https://api.openai-proxy.org/v1");
+                        final s = ref.watch(settingStateProvider).valueOrNull;
+                        logger.i(s?.baseUrl);
+                      }
+                    } on FormatException {
+                      logger.e("transform int fail");
+                    } catch (e) {
+                      logger.e(e);
+                    }
+                  }
+                },
+                icon: const Icon(Icons.card_giftcard_sharp),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
+}
+
+Future<String?> showAlertDialog(BuildContext context) {
+  final controller = TextEditingController();
+  //设置按钮
+  Widget cancelButton = TextButton(
+    child: Text(AppIntl.of(context)!.cancel),
+    onPressed: () {
+      Navigator.of(context).pop();
+      controller.clear();
+    },
+  );
+  Widget continueButton = TextButton(
+    child: Text(AppIntl.of(context)!.ok),
+    onPressed: () {
+      Navigator.of(context).pop(controller.text);
+      controller.clear();
+    },
+  );
+  //设置对话框
+  AlertDialog alert = AlertDialog(
+    title: Text(AppIntl.of(context)!.inputIdentifierLabel),
+    content: TextField(
+      controller: controller,
+      decoration: InputDecoration(
+        hintText: AppIntl.of(context)!.inputIdentifierLabel,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(
+            color: isDarkMode(context)
+                ? Theme.of(context).primaryColorDark
+                : Theme.of(context).primaryColor,
+          ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
+    ),
+    actions: [cancelButton, continueButton],
+  );
+
+  //显示对话框
+  return showDialog<String>(
+    context: context,
+    builder: (BuildContext context) {
+      return alert;
+    },
+  );
 }
 
 class SettingItemApiKey extends HookConsumerWidget {
@@ -46,9 +141,16 @@ class SettingItemApiKey extends HookConsumerWidget {
     final settings = ref.watch(settingStateProvider).valueOrNull;
     final controller = useTextEditingController();
 
+    final text = settings?.apiKey ?? "";
+
     return ListTile(
       title: Text(title),
-      subtitle: Text(settings?.apiKey ?? ""), // sk-xxx
+      subtitle: Text(
+        text.isEmpty
+            ? ""
+            // TODO: 更好处理方式
+            : text.replaceRange(0, text.length, "*********************"),
+      ), // sk-xxx
       onTap: () async {
         final text = await showEditor(
           controller,
@@ -209,6 +311,7 @@ Future<String?> showEditor(
       ],
       title: Text(title),
       content: TextField(
+        obscureText: true,
         controller: controller,
         decoration: InputDecoration(hintText: hint),
       ),

@@ -9,6 +9,7 @@ import '../models/session.dart';
 import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
 import '../states/session_state.dart';
+import '../theme.dart';
 
 class ChatInput extends HookConsumerWidget {
   const ChatInput({super.key});
@@ -37,7 +38,7 @@ class ChatInput extends HookConsumerWidget {
 }
 
 class AudioInput extends HookConsumerWidget {
-  const AudioInput({Key? key}) : super(key: key);
+  const AudioInput({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -104,9 +105,22 @@ class TextInput extends HookConsumerWidget {
     return TextField(
       controller: controller,
       decoration: InputDecoration(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+        ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
         hintText: AppIntl.of(context)!.chatInputHint, // 显示在输入框的文字
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(
+            color: isDarkMode(context)
+                ? Theme.of(context).primaryColorDark
+                : Theme.of(context).primaryColor,
+          ),
+        ),
         suffixIcon: SizedBox(
           width: 40,
           child: uiState.requestLoading

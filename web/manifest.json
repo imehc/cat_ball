@@ -1,6 +1,6 @@
 {
-    "name": "chatgpt",
-    "short_name": "chatgpt",
+    "name": "catBall",
+    "short_name": "catBall",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#hexcode",

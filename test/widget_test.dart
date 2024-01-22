@@ -1,5 +1,5 @@
-import 'package:chatgpt/intl.dart';
-import 'package:chatgpt/widgets/chat_gpt_model.dart';
+import 'package:cat_ball/intl.dart';
+import 'package:cat_ball/widgets/chat_gpt_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openai_api/openai_api.dart';

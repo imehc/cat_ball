@@ -31,5 +31,6 @@
   "themeLight": "Light",
   "themeSystem": "System",
   "transcriptingLabel": "Transcripting...",
-  "unkonwSettingLabel": "Unknown"
+  "unkonwSettingLabel": "Unknown",
+  "inputIdentifierLabel": "Input identifier"
 }

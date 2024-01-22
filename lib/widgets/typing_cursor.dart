@@ -4,7 +4,7 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 /// 只有动画样式的区别，三种选一种即可
 
 class TypingCursor extends HookWidget {
-  const TypingCursor({Key? key}) : super(key: key);
+  const TypingCursor({super.key});
 
   @override
   Widget build(BuildContext context) {
