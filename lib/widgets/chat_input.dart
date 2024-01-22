@@ -175,7 +175,7 @@ void _requestChatGPT(
     final id = uuid.v4();
     await chatgpt.streamChat(
       messages,
-      model: activeSession?.model.value ?? uiState.model.value,
+      model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
         final message =
             _createMessage(text, id: id, isUser: false, sessionId: sessionId);

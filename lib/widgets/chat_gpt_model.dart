@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:openai_api/openai_api.dart' show Models;
 
 import '../intl.dart';
-import '../models/session.dart';
 
 class GptModel extends HookWidget {
-  final Model? active;
-  final Function(Model model)? onModelChanged;
+  final String? active;
+  final Function(String model)? onModelChanged;
   const GptModel({
     super.key,
     required this.active,
@@ -15,7 +15,7 @@ class GptModel extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = useState<Model>(Model.gpt3_5Turbo);
+    final state = useState<String>(Models.gpt3_5Turbo);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -23,14 +23,14 @@ class GptModel extends HookWidget {
         Text(AppIntl.of(context)!.modelSelectTitle),
         active == null
             ? DropdownButton(
-                items: [Model.gpt3_5Turbo, Model.gpt4].map((e) {
+                items: [Models.gpt3_5Turbo, Models.gpt4].map((e) {
                   return DropdownMenuItem(
                     value: e,
-                    child: Text(e.label),
+                    child: Text(e._label),
                   );
                 }).toList(),
                 value: state.value,
-                onChanged: (Model? item) {
+                onChanged: (String? item) {
                   if (item == null) return;
                   state.value = item;
                   onModelChanged?.call(item);
@@ -38,23 +38,23 @@ class GptModel extends HookWidget {
               )
             : Padding(
                 padding: const EdgeInsets.all(8.0),
-                child: Text(active?.label ?? ''),
+                child: Text(active?._label ?? ''),
               ),
       ],
     );
   }
 }
 
-/// 只能在此文件内使用
-extension on Model {
-  String get label {
+/// 模型类型名称显示
+extension on String {
+  String get _label {
     switch (this) {
-      case Model.gpt3_5Turbo:
-        return 'GPT-3.5';
-      case Model.gpt4:
+      case Models.gpt3_5Turbo:
+        return "GPT-3.5";
+      case Models.gpt4:
         return 'GPT-4';
       default:
-        return value;
+        return this;
     }
   }
 }

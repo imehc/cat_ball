@@ -3,7 +3,6 @@ import 'package:openai_api/openai_api.dart';
 
 import '../injection.dart';
 import '../models/message.dart';
-import '../models/session.dart';
 import '../states/settings_state.dart';
 
 class ChatGPTService {
@@ -26,13 +25,15 @@ class ChatGPTService {
   }
 
   Future<ChatCompletionResponse> sendChat(String content) async {
-    final request =
-        ChatCompletionRequest(model: Model.gpt3_5Turbo.value, messages: [
-      ChatMessage(
-        content: content,
-        role: ChatMessageRole.user,
-      )
-    ]);
+    final request = ChatCompletionRequest(
+      model: Models.gpt3_5Turbo,
+      messages: [
+        ChatMessage(
+          content: content,
+          role: ChatMessageRole.user,
+        ),
+      ],
+    );
     return await client.sendChatCompletion(request);
   }
 

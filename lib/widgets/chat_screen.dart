@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../models/session.dart';
 import '../states/chat_ui_state.dart';
 import '../states/session_state.dart';
 import 'chat_gpt_model.dart';
@@ -21,7 +20,7 @@ class ChatScreen extends HookConsumerWidget {
       child: Column(
         children: [
           GptModel(
-            active: activeSession?.model.value.toModel(),
+            active: activeSession?.model,
             onModelChanged: (model) {
               ref.read(chatUiProvider.notifier).model = model;
             },
@@ -35,9 +34,9 @@ class ChatScreen extends HookConsumerWidget {
   }
 }
 
-extension ModelString on String {
-  Model toModel() {
-    return Model.values.where((e) => e.value == this).firstOrNull ??
-        Model.gpt3_5Turbo;
-  }
-}
+// extension ModelString on String {
+//   Model toModel() {
+//     return Model.values.where((e) => e.value == this).firstOrNull ??
+//         Model.gpt3_5Turbo;
+//   }
+// }
