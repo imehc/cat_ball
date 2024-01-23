@@ -35,7 +35,7 @@ class MyApp extends HookConsumerWidget {
     final settings = ref.watch(settingStateProvider).valueOrNull;
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      title: 'ChatGPT',
+      title: '猫球',
       theme: lightThemeData,
       darkTheme: darkThemeData,
       themeMode: settings?.appTheme,
