@@ -1,8 +1,9 @@
 import 'package:cat_ball/injection.dart';
+import 'package:cat_ball/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../intl.dart';
 import '../states/settings_state.dart';
@@ -25,7 +26,10 @@ class SettingsWindow extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = useState(0);
-    return Column(
+    final failText = AppIntl.of(context)!.fail;
+    final succcessText = AppIntl.of(context)!.success;
+
+    return ListView(
       children: [
         const SettingItemApiKey(),
         const Divider(),
@@ -36,48 +40,58 @@ class SettingsWindow extends HookConsumerWidget {
         const SettingItemAppTheme(),
         const Divider(),
         const SettingItemLanguage(),
-        Expanded(
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 24),
-              child: IconButton(
-                onPressed: () async {
-                  if (state.value < 9) {
-                    state.value++;
-                    return;
+        Container(
+          alignment: Alignment.center,
+          margin: const EdgeInsets.only(top: 60),
+          child: IconButton(
+            onPressed: () async {
+              if (state.value < 9) {
+                state.value++;
+                return;
+              }
+              state.value = 0;
+              final result = await showAlertDialog(context);
+              if (result != null && result.trim().isNotEmpty) {
+                if (result == "catball") {
+                  ref.read(settingStateProvider.notifier).setApiKey(
+                      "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");
+                  final s = ref.watch(settingStateProvider).valueOrNull;
+                  showToast(succcessText);
+                  logger.i(s);
+                  return;
+                }
+                try {
+                  if (int.parse(result) == 2023) {
+                    ref
+                        .read(settingStateProvider.notifier)
+                        .setBaseUrl("https://api.openai-proxy.com");
+                    final s = ref.watch(settingStateProvider).valueOrNull;
+                    showToast(succcessText);
+                    logger.i(s?.baseUrl);
                   }
-                  state.value = 0;
-                  final result = await showAlertDialog(context);
-                  if (result != null && result.trim().isNotEmpty) {
-                    if (result == "catball") {
-                      ref.read(settingStateProvider.notifier).setApiKey(
-                          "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");
-                      final s = ref.watch(settingStateProvider).valueOrNull;
-                      logger.i(s);
-                      return;
-                    }
-                    try {
-                      if (int.parse(result) == 2023) {
-                        ref
-                            .read(settingStateProvider.notifier)
-                            .setBaseUrl("https://api.openai-proxy.org/v1");
-                        final s = ref.watch(settingStateProvider).valueOrNull;
-                        logger.i(s?.baseUrl);
-                      }
-                    } on FormatException {
-                      logger.e("transform int fail");
-                    } catch (e) {
-                      logger.e(e);
-                    }
-                  }
-                },
-                icon: const Icon(Icons.card_giftcard_sharp),
-              ),
-            ),
+                } on FormatException {
+                  logger.e("transform int fail");
+                } catch (e) {
+                  logger.e(e);
+                }
+                showToast(failText);
+              }
+            },
+            icon: const Icon(Icons.card_giftcard_sharp),
           ),
         ),
       ],
+    );
+  }
+}
+
+void showToast(String msg) {
+  if (!isDesktop()) {
+    Fluttertoast.showToast(
+      msg: msg,
+      // toastLength: Toast.LENGTH_SHORT,
+      // gravity: ToastGravity.CENTER,
+      // timeInSecForIosWeb: 1,
     );
   }
 }
@@ -158,6 +172,7 @@ class SettingItemApiKey extends HookConsumerWidget {
           title,
           text: settings?.apiKey,
           hint: hint,
+          showPassword: true,
         );
         if (text == null) return;
         ref.read(settingStateProvider.notifier).setApiKey(text);
@@ -289,6 +304,7 @@ Future<String?> showEditor(
   String title, {
   String? text,
   String? hint,
+  bool showPassword = false,
 }) async {
   controller.text = text ?? '';
   return await showDialog(
@@ -311,7 +327,7 @@ Future<String?> showEditor(
       ],
       title: Text(title),
       content: TextField(
-        obscureText: true,
+        obscureText: showPassword,
         controller: controller,
         decoration: InputDecoration(hintText: hint),
       ),

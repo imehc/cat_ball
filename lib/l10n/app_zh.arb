@@ -32,5 +32,7 @@
   "themeSystem": "跟随系统",
   "transcriptingLabel": "识别中...",
   "unkonwSettingLabel": "未设置",
-  "inputIdentifierLabel": "输入识别码"
+  "inputIdentifierLabel": "输入识别码",
+  "success": "验证成功",
+  "fail": "验证失败"
 }

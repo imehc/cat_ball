@@ -7,6 +7,7 @@ class Message {
   final String content;
   final bool isUser;
   final DateTime timestamp;
+  final bool isError;
 
   @ForeignKey(
     childColumns: ['session_id'],
@@ -22,11 +23,12 @@ class Message {
     required this.isUser,
     required this.timestamp,
     required this.sessionId,
+    this.isError = false,
   });
 
   @override
   String toString() {
-    return "Message(id: $id, content: $content, isUser: $isUser, timestamp: $timestamp)";
+    return "Message(id: $id, content: $content, isUser: $isUser, timestamp: $timestamp, isError: $isError)";
   }
 
   @override
@@ -41,19 +43,20 @@ class Message {
 }
 
 extension MessageExtension on Message {
-  Message copyWith({
-    String? id,
-    String? content,
-    bool? isUser,
-    DateTime? timestamp,
-    int? sessionId,
-  }) {
+  Message copyWith(
+      {String? id,
+      String? content,
+      bool? isUser,
+      DateTime? timestamp,
+      int? sessionId,
+      bool? isError}) {
     return Message(
       id: id ?? this.id,
       content: content ?? this.content,
       isUser: isUser ?? this.isUser,
       timestamp: timestamp ?? this.timestamp,
       sessionId: sessionId ?? this.sessionId,
+      isError: isError ?? this.isError,
     );
   }
 }

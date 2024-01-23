@@ -102,44 +102,47 @@ class TextInput extends HookConsumerWidget {
     final controller = useTextEditingController();
     final uiState = ref.watch(chatUiProvider);
 
-    return TextField(
-      controller: controller,
-      decoration: InputDecoration(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-        ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-        hintText: AppIntl.of(context)!.chatInputHint, // 显示在输入框的文字
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(
-            color: isDarkMode(context)
-                ? Theme.of(context).primaryColorDark
-                : Theme.of(context).primaryColor,
+    return SizedBox(
+      height: 40,
+      child: TextField(
+        controller: controller,
+        decoration: InputDecoration(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
           ),
-        ),
-        suffixIcon: SizedBox(
-          width: 40,
-          child: uiState.requestLoading
-              ? const Center(
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          hintText: AppIntl.of(context)!.chatInputHint, // 显示在输入框的文字
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(24),
+            borderSide: BorderSide(
+              color: isDarkMode(context)
+                  ? Theme.of(context).primaryColorDark
+                  : Theme.of(context).primaryColor,
+            ),
+          ),
+          suffixIcon: SizedBox(
+            width: 40,
+            child: uiState.requestLoading
+                ? const Center(
+                    child: SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : IconButton(
+                    onPressed: () {
+                      // 这里处理发送事件
+                      if (controller.text.trim().isNotEmpty) {
+                        _sendMessage(ref, controller);
+                      }
+                    },
+                    icon: const Icon(Icons.send),
                   ),
-                )
-              : IconButton(
-                  onPressed: () {
-                    // 这里处理发送事件
-                    if (controller.text.trim().isNotEmpty) {
-                      _sendMessage(ref, controller);
-                    }
-                  },
-                  icon: const Icon(Icons.send),
-                ),
+          ),
         ),
       ),
     );
@@ -188,7 +191,7 @@ void _requestChatGPT(
   try {
     final id = uuid.v4();
     await chatgpt.streamChat(
-      messages,
+      messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
         final message =
@@ -197,20 +200,34 @@ void _requestChatGPT(
       },
     );
   } catch (err) {
+    final message = _createMessage(
+      "服务异常",
+      id: uuid.v4(),
+      isUser: false,
+      sessionId: sessionId,
+      isError: true,
+    );
+    ref.read(messageProvider.notifier).upsertMessage(message);
     logger.e("requestChatGPT error: $err");
   } finally {
     ref.read(chatUiProvider.notifier).setRequestLoading(false);
   }
 }
 
-Message _createMessage(String content,
-    {String? id, bool isUser = true, int? sessionId}) {
+Message _createMessage(
+  String content, {
+  String? id,
+  bool isUser = true,
+  int? sessionId,
+  bool isError = false,
+}) {
   final message = Message(
     id: id ?? uuid.v4(),
     content: content,
     isUser: isUser,
     timestamp: DateTime.now(),
     sessionId: sessionId ?? 0,
+    isError: isError,
   );
   return message;
 }

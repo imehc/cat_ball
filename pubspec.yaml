@@ -63,6 +63,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   intl: ^0.18.1
+  fluttertoast: ^8.2.4
   # flutter_xx:
   #   git:
   #     url: https://xxxx.git

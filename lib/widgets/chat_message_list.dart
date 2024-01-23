@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:screenshot/screenshot.dart';
@@ -86,7 +85,10 @@ class ReceivedMessageItem extends StatelessWidget {
           backgroundColor: Colors.transparent,
           child: Container(
             color: Colors.transparent,
-            child: SvgPicture.asset('assets/images/bot.svg'),
+            // child: SvgPicture.asset('assets/images/bot.svg'),
+            child: ClipOval(
+              child: Image.asset('assets/icon/icon.png'),
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -98,7 +100,11 @@ class ReceivedMessageItem extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: backgroundColor,
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: BorderRadius.only(
+                topRight: Radius.circular(radius),
+                bottomLeft: Radius.circular(radius),
+                bottomRight: Radius.circular(radius),
+              ),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             margin: const EdgeInsets.only(right: 48),
@@ -131,7 +137,11 @@ class SendMessageItem extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: backgroundColor,
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: BorderRadius.only(
+                topLeft: Radius.circular(radius),
+                bottomLeft: Radius.circular(radius),
+                bottomRight: Radius.circular(radius),
+              ),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             margin: const EdgeInsets.only(left: 48),
