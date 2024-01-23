@@ -69,6 +69,7 @@ class SettingsWindow extends HookConsumerWidget {
                     showToast(succcessText);
                     logger.i(s?.baseUrl);
                   }
+                  return;
                 } on FormatException {
                   logger.e("transform int fail");
                 } catch (e) {
