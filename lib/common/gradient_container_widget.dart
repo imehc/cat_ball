@@ -25,8 +25,7 @@ class GradientContainerWidget extends StatelessWidget {
                   gradient: gradient,
                 ),
                 // 避免多次绘制widget
-                child: linear.indexOf(gradient) == linear.length - 1 ||
-                        linear.isEmpty
+                child: identical(linear.last, gradient) || linear.isEmpty
                     ? child
                     : null,
               ),
