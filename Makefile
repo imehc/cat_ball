@@ -32,3 +32,13 @@ build-apk:
 build-dmg:
 	# 打包dmg 需要安装create-dmg
 	cd ./packages && chmod +x generate_mac_dmg &&  ./generate_mac_dmg
+
+version-major:
+	# https://pub.dev/packages/pub_version_plus#usage
+	flutter pub run pub_version_plus:main major
+version-minor:
+	flutter pub run pub_version_plus:main minor
+version-patch:
+	flutter pub run pub_version_plus:main patch
+version-build:
+	flutter pub run pub_version_plus:main build

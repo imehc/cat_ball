@@ -933,6 +933,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.4"
+  pub_version_plus:
+    dependency: "direct dev"
+    description:
+      name: pub_version_plus
+      sha256: "41a83cd3d96877a18d04184bb1e56bfc197f0a2f04983fdc4272ae1038438435"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   pubspec_parse:
     dependency: transitive
     description:
