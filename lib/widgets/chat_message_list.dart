@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_svg/svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:screenshot/screenshot.dart';
@@ -7,6 +8,7 @@ import 'package:screenshot/screenshot.dart';
 import '../injection.dart';
 import '../markdown/latex.dart';
 import '../models/message.dart';
+import '../resources/resources.dart';
 import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
 import '../states/session_state.dart';
@@ -85,10 +87,10 @@ class ReceivedMessageItem extends StatelessWidget {
           backgroundColor: Colors.transparent,
           child: Container(
             color: Colors.transparent,
-            // child: SvgPicture.asset('assets/images/bot.svg'),
-            child: ClipOval(
-              child: Image.asset('assets/icon/icon.png'),
-            ),
+            child: SvgPicture.asset(Images.openaiChatgptIcon),
+            // child: ClipOval(
+            //   child: Image.asset('assets/icon/icon.png'),
+            // ),
           ),
         ),
         const SizedBox(width: 8),

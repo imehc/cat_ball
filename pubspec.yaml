@@ -57,12 +57,12 @@ dependencies:
   flutter_svg: ^2.0.9
   localstorage: ^4.0.1+4
   bitsdojo_window: ^0.1.6
-  screenshot: ^2.1.0
+  screenshot: ^3.0.0
   file_picker: ^6.1.1
   share_plus: ^7.2.1
   flutter_localizations:
     sdk: flutter
-  intl: ^0.18.1
+  intl: ^0.19.0
   fluttertoast: ^8.2.4
   # flutter_xx:
   #   git:
@@ -110,6 +110,7 @@ flutter:
   #   - images/a_dot_ham.jpeg
     - assets/images/
     - assets/icon/
+  # https://uxwing.com/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware
