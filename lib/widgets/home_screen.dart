@@ -122,17 +122,16 @@ class NewChatButton extends HookConsumerWidget {
           icon: const Icon(Icons.add),
           label: Text(AppIntl.of(context)!.newChatTitle),
           style: ButtonStyle(
-            textStyle: MaterialStateProperty.all(
+            textStyle: WidgetStateProperty.all(
               Theme.of(context).textTheme.titleMedium,
             ),
-            iconSize:
-                MaterialStateProperty.all(Theme.of(context).iconTheme.size),
-            iconColor: MaterialStateProperty.all(
+            iconSize: WidgetStateProperty.all(Theme.of(context).iconTheme.size),
+            iconColor: WidgetStateProperty.all(
                 Theme.of(context).textTheme.titleMedium?.color),
-            foregroundColor: MaterialStateProperty.all(
+            foregroundColor: WidgetStateProperty.all(
                 Theme.of(context).textTheme.titleMedium?.color),
             alignment: Alignment.centerLeft,
-            shape: MaterialStateProperty.all(
+            shape: WidgetStateProperty.all(
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
           ),
