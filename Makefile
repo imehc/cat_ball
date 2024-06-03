@@ -33,6 +33,14 @@ build-dmg:
 	# 打包dmg 需要安装create-dmg
 	cd ./packages && chmod +x generate_mac_dmg &&  ./generate_mac_dmg
 
+gen-assets:
+	# 生成图片路径
+	# install https://pub.dev/packages/spider#installation
+	@if ! [ -x "$$(command -v spider)" ]; then \
+		dart pub global activate spider; \
+	fi && \
+	spider build --watch
+
 version-major:
 	# https://pub.dev/packages/pub_version_plus#usage
 	flutter pub run pub_version_plus:main major
