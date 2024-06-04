@@ -1,14 +1,11 @@
 import 'package:localstorage/localstorage.dart';
 
 class LocalStoreService {
-  final localStorage = LocalStorage('chatgpt');
-
-  Future<T?> getItem<T>(String key) async {
-    await localStorage.ready;
+  T? getItem<T>(String key) {
     return localStorage.getItem(key) as T?;
   }
 
-  Future<void> setItem(String key, dynamic value) async {
-    await localStorage.setItem(key, value);
+  void setItem(String key, dynamic value) {
+    localStorage.setItem(key, value);
   }
 }

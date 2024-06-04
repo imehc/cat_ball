@@ -17,13 +17,12 @@ abstract class Settings with _$Settings {
   }) = _Settings;
 
   static Future<Settings> load() async {
-    final apiKey = await localStorage.getItem<String>(SettingKey.apiKey.name);
-    final baseUrl = await localStorage.getItem<String>(SettingKey.baseUrl.name);
-    final httpProxy =
-        await localStorage.getItem<String>(SettingKey.httpProxy.name);
+    final apiKey = localStorage.getItem<String>(SettingKey.apiKey.name);
+    final baseUrl = localStorage.getItem<String>(SettingKey.baseUrl.name);
+    final httpProxy = localStorage.getItem<String>(SettingKey.httpProxy.name);
     final appTheme = await localStorage.getItem(SettingKey.appTheme.name) ??
         ThemeMode.system.index;
-    final locale = await localStorage.getItem<String?>(SettingKey.locale.name);
+    final locale = localStorage.getItem<String?>(SettingKey.locale.name);
 
     return Settings(
       apiKey: apiKey,
@@ -45,7 +44,7 @@ class SettingState extends _$SettingState {
   Future<void> setApiKey(String? apiKey) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await localStorage.setItem(SettingKey.apiKey.name, apiKey);
+      localStorage.setItem(SettingKey.apiKey.name, apiKey);
       final settings = state.valueOrNull ?? const Settings();
       chatgpt.loadConfig();
       return settings.copyWith(apiKey: apiKey);
@@ -55,7 +54,7 @@ class SettingState extends _$SettingState {
   Future<void> setBaseUrl(String? baseUrl) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await localStorage.setItem(SettingKey.baseUrl.name, baseUrl);
+      localStorage.setItem(SettingKey.baseUrl.name, baseUrl);
       final settings = state.valueOrNull ?? const Settings();
       chatgpt.loadConfig();
       return settings.copyWith(baseUrl: baseUrl);
@@ -65,7 +64,7 @@ class SettingState extends _$SettingState {
   Future<void> setHttpProxy(String? httpProxy) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await localStorage.setItem(SettingKey.httpProxy.name, httpProxy);
+      localStorage.setItem(SettingKey.httpProxy.name, httpProxy);
       final settings = state.valueOrNull ?? const Settings();
       chatgpt.loadConfig();
       return settings.copyWith(httpProxy: httpProxy);
@@ -75,7 +74,7 @@ class SettingState extends _$SettingState {
   Future<void> setAppTheme(ThemeMode theme) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await localStorage.setItem(SettingKey.appTheme.name, theme.index);
+      localStorage.setItem(SettingKey.appTheme.name, theme.index);
       final settings = state.valueOrNull ?? const Settings();
       chatgpt.loadConfig();
       return settings.copyWith(appTheme: theme);
@@ -85,7 +84,7 @@ class SettingState extends _$SettingState {
   Future<void> setLocale(Locale? locale) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      await localStorage.setItem(SettingKey.locale.name, locale?.languageCode);
+      localStorage.setItem(SettingKey.locale.name, locale?.languageCode);
       final settings = state.valueOrNull ?? const Settings();
       chatgpt.loadConfig();
       return settings.copyWith(locale: locale);

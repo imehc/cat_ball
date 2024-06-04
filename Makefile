@@ -41,12 +41,5 @@ gen-assets:
 	fi && \
 	spider build --watch
 
-version-major:
-	# https://pub.dev/packages/pub_version_plus#usage
-	flutter pub run pub_version_plus:main major
-version-minor:
-	flutter pub run pub_version_plus:main minor
-version-patch:
-	flutter pub run pub_version_plus:main patch
-version-build:
-	flutter pub run pub_version_plus:main build
+# 升级版本参考https://pub.dev/packages/pub_version_plus
+
