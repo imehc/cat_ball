@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:openai_api/openai_api.dart' show Models;
 
 import '../intl.dart';
+import 'chat_model.dart';
 
 class GptModel extends HookWidget {
   final String? active;
@@ -15,7 +15,7 @@ class GptModel extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = useState<String>(Models.gpt3_5Turbo);
+    final state = useState<String>(ChatModel.gpt3_5Turbo);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -23,7 +23,7 @@ class GptModel extends HookWidget {
         Text(AppIntl.of(context)!.modelSelectTitle),
         active == null
             ? DropdownButton(
-                items: [Models.gpt3_5Turbo, Models.gpt4].map((e) {
+                items: ChatModel.list.map((e) {
                   return DropdownMenuItem(
                     value: e,
                     child: Text(e._label),
@@ -49,10 +49,14 @@ class GptModel extends HookWidget {
 extension on String {
   String get _label {
     switch (this) {
-      case Models.gpt3_5Turbo:
+      case ChatModel.gpt3_5Turbo:
         return "GPT-3.5";
-      case Models.gpt4:
+      case ChatModel.gpt4:
         return 'GPT-4';
+      case ChatModel.gemini1_5Flash:
+        return 'Gemini-1.5';
+      case ChatModel.kimi1_8:
+        return 'Kimi-1.8';
       default:
         return this;
     }

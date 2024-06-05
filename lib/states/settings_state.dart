@@ -46,7 +46,7 @@ class SettingState extends _$SettingState {
     state = await AsyncValue.guard(() async {
       localStorage.setItem(SettingKey.apiKey.name, apiKey);
       final settings = state.valueOrNull ?? const Settings();
-      chatgpt.loadConfig();
+      chatService.loadConfig();
       return settings.copyWith(apiKey: apiKey);
     });
   }
@@ -56,7 +56,7 @@ class SettingState extends _$SettingState {
     state = await AsyncValue.guard(() async {
       localStorage.setItem(SettingKey.baseUrl.name, baseUrl);
       final settings = state.valueOrNull ?? const Settings();
-      chatgpt.loadConfig();
+      chatService.loadConfig();
       return settings.copyWith(baseUrl: baseUrl);
     });
   }
@@ -66,7 +66,7 @@ class SettingState extends _$SettingState {
     state = await AsyncValue.guard(() async {
       localStorage.setItem(SettingKey.httpProxy.name, httpProxy);
       final settings = state.valueOrNull ?? const Settings();
-      chatgpt.loadConfig();
+      chatService.loadConfig();
       return settings.copyWith(httpProxy: httpProxy);
     });
   }
@@ -76,7 +76,7 @@ class SettingState extends _$SettingState {
     state = await AsyncValue.guard(() async {
       localStorage.setItem(SettingKey.appTheme.name, theme.index);
       final settings = state.valueOrNull ?? const Settings();
-      chatgpt.loadConfig();
+      chatService.loadConfig();
       return settings.copyWith(appTheme: theme);
     });
   }
@@ -86,7 +86,7 @@ class SettingState extends _$SettingState {
     state = await AsyncValue.guard(() async {
       localStorage.setItem(SettingKey.locale.name, locale?.languageCode);
       final settings = state.valueOrNull ?? const Settings();
-      chatgpt.loadConfig();
+      chatService.loadConfig();
       return settings.copyWith(locale: locale);
     });
   }

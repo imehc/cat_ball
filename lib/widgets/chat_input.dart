@@ -66,7 +66,7 @@ class AudioInput extends HookConsumerWidget {
               if (path != null) {
                 try {
                   transcripting.value = true;
-                  final text = await chatgpt.speechToText(path);
+                  final text = await chatService.speechToText(path);
                   transcripting.value = false;
                   if (text.trim().isNotEmpty) {
                     __sendMessage(ref, text);
@@ -102,6 +102,13 @@ class TextInput extends HookConsumerWidget {
     final controller = useTextEditingController();
     final uiState = ref.watch(chatUiProvider);
 
+    void handleSendtext() {
+      // 这里处理发送事件
+      if (controller.text.trim().isNotEmpty) {
+        _sendMessage(ref, controller);
+      }
+    }
+
     return SizedBox(
       height: 40,
       child: TextField(
@@ -134,16 +141,12 @@ class TextInput extends HookConsumerWidget {
                     ),
                   )
                 : IconButton(
-                    onPressed: () {
-                      // 这里处理发送事件
-                      if (controller.text.trim().isNotEmpty) {
-                        _sendMessage(ref, controller);
-                      }
-                    },
+                    onPressed: handleSendtext,
                     icon: const Icon(Icons.send),
                   ),
           ),
         ),
+        onSubmitted: (value) => handleSendtext(),
       ),
     );
   }
@@ -190,7 +193,7 @@ void _requestChatGPT(
   final activeSession = ref.watch(activeSessionProvider);
   try {
     final id = uuid.v4();
-    await chatgpt.streamChat(
+    await chatService.streamChat(
       messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {

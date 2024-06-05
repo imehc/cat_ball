@@ -1,21 +1,24 @@
 import 'package:flutter_tiktoken/flutter_tiktoken.dart';
-import 'package:openai_api/openai_api.dart';
+import 'package:openai_api/openai_api.dart' hide Content;
 
 import '../injection.dart';
 import '../models/message.dart';
 import '../states/settings_state.dart';
+import '../widgets/chat_model.dart';
 
-class ChatGPTService {
-  final client = OpenaiClient(
+class ChatService {
+  final chatgptClient = OpenaiClient(
     config: OpenaiConfig(
       apiKey: '',
     ),
   );
 
+  late Settings settings;
+
   /// 获取配置
   loadConfig() async {
-    final settings = await Settings.load();
-    client.updateConfig(client.config.copyWith(
+    settings = await Settings.load();
+    chatgptClient.updateConfig(chatgptClient.config.copyWith(
       apiKey: settings.apiKey,
       // 镜像站 https://openai.mignsin.workers.dev
       baseUrl: settings.baseUrl,
@@ -24,6 +27,7 @@ class ChatGPTService {
     ));
   }
 
+  /// 发送信息
   Future<ChatCompletionResponse> sendChat(String content) async {
     final request = ChatCompletionRequest(
       model: Models.gpt3_5Turbo,
@@ -34,9 +38,11 @@ class ChatGPTService {
         ),
       ],
     );
-    return await client.sendChatCompletion(request);
+    return await chatgptClient.sendChatCompletion(request);
   }
 
+  /// 流发送信息
+  /// TODO: 支持识别图片
   Future streamChat(
     List<Message> messages, {
     Function(String text)? onSuccess,
@@ -45,9 +51,9 @@ class ChatGPTService {
     final request = ChatCompletionRequest(
       model: model,
       stream: true,
-      messages: messages.toChatMessages().limitMessages(),
+      messages: messages.toChatMessages().limitMessagesWithChatGPT(),
     );
-    return await client.sendChatCompletionStream(
+    return await chatgptClient.sendChatCompletionStream(
       request,
       onSuccess: (p0) {
         final text = p0.choices.first.delta?.content;
@@ -59,20 +65,23 @@ class ChatGPTService {
   }
 
   Future<String> speechToText(String path) async {
-    final res =
-        await client.createTranscription(TranscriptionRequest(file: path));
+    final res = await chatgptClient
+        .createTranscription(TranscriptionRequest(file: path));
     logger.t(res);
     return res.text;
   }
 }
 
 final maxTokens = {
-  Models.gpt3_5Turbo: 4096,
-  Models.gpt4: 8192,
+  ChatModel.gpt3_5Turbo: 4096,
+  ChatModel.gpt4: 8192,
+  // ChatModel.gemini1_5Flash: 8192,
 };
 
+/// 处理chatgptToken
 extension on List<ChatMessage> {
-  List<ChatMessage> limitMessages({String model = Models.gpt3_5Turbo}) {
+  List<ChatMessage> limitMessagesWithChatGPT(
+      {String model = Models.gpt3_5Turbo}) {
     assert(maxTokens[model] != null, 'Model not supported');
     var messages = <ChatMessage>[];
     final encoding = encodingForModel(model);
