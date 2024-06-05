@@ -21,7 +21,7 @@ void main() async {
   await TiktokenDataProcessCenter().initata();
   await initLocalStorage();
   await setupDatabse();
-  await chatgpt.loadConfig();
+  await chatService.loadConfig();
   initWindow();
   runApp(const ProviderScope(
     child: MyApp(),

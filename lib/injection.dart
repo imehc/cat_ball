@@ -3,12 +3,12 @@ import 'package:logger/logger.dart';
 import 'package:uuid/uuid.dart';
 
 import 'data/database.dart';
-import 'services/chatgpt_service.dart';
+import 'services/chat_service.dart';
 import 'services/export_service.dart';
 import 'services/local_store.dart';
 import 'services/record.dart';
 
-final chatgpt = ChatGPTService();
+final chatService = ChatService();
 
 final logger = Logger(level: kDebugMode ? Level.trace : Level.info);
 

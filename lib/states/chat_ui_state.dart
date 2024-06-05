@@ -1,10 +1,12 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:openai_api/openai_api.dart';
+
+import '../widgets/chat_model.dart';
 
 class ChatUiState {
   final bool requestLoading;
   final String model;
-  ChatUiState({this.requestLoading = false, this.model = Models.gpt3_5Turbo});
+  ChatUiState(
+      {this.requestLoading = false, this.model = ChatModel.gpt3_5Turbo});
 }
 
 class ChatUiStateProvider extends StateNotifier<ChatUiState> {
