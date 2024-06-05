@@ -5,7 +5,7 @@ import '../injection.dart';
 import '../models/message.dart';
 import '../states/settings_state.dart';
 
-class ChatGPTService {
+class ChatService {
   final client = OpenaiClient(
     config: OpenaiConfig(
       apiKey: '',

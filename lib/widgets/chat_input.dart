@@ -10,6 +10,7 @@ import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
 import '../states/session_state.dart';
 import '../theme.dart';
+import 'chat_model.dart';
 
 class ChatInput extends HookConsumerWidget {
   const ChatInput({super.key});
@@ -17,17 +18,20 @@ class ChatInput extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final voiceMode = useState(false);
+    final chatUi = ref.watch(chatUiProvider);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () => voiceMode.value = !voiceMode.value,
-            icon: Icon(
-              voiceMode.value ? Icons.keyboard : Icons.keyboard_voice,
+          // genmini 不使用语音转文字
+          if (ChatModel.gptList.contains(chatUi.model))
+            IconButton(
+              onPressed: () => voiceMode.value = !voiceMode.value,
+              icon: Icon(
+                voiceMode.value ? Icons.keyboard : Icons.keyboard_voice,
+              ),
             ),
-          ),
           Expanded(
             child: voiceMode.value ? const AudioInput() : const TextInput(),
           ),
@@ -66,7 +70,7 @@ class AudioInput extends HookConsumerWidget {
               if (path != null) {
                 try {
                   transcripting.value = true;
-                  final text = await chatgpt.speechToText(path);
+                  final text = await chatService.speechToText(path);
                   transcripting.value = false;
                   if (text.trim().isNotEmpty) {
                     __sendMessage(ref, text);
@@ -102,6 +106,13 @@ class TextInput extends HookConsumerWidget {
     final controller = useTextEditingController();
     final uiState = ref.watch(chatUiProvider);
 
+    void handleSendtext() {
+      // 这里处理发送事件
+      if (controller.text.trim().isNotEmpty) {
+        _sendMessage(ref, controller);
+      }
+    }
+
     return SizedBox(
       height: 40,
       child: TextField(
@@ -134,16 +145,12 @@ class TextInput extends HookConsumerWidget {
                     ),
                   )
                 : IconButton(
-                    onPressed: () {
-                      // 这里处理发送事件
-                      if (controller.text.trim().isNotEmpty) {
-                        _sendMessage(ref, controller);
-                      }
-                    },
+                    onPressed: handleSendtext,
                     icon: const Icon(Icons.send),
                   ),
           ),
         ),
+        onSubmitted: (value) => handleSendtext(),
       ),
     );
   }
@@ -190,7 +197,7 @@ void _requestChatGPT(
   final activeSession = ref.watch(activeSessionProvider);
   try {
     final id = uuid.v4();
-    await chatgpt.streamChat(
+    await chatService.streamChat(
       messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
