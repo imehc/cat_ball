@@ -55,6 +55,8 @@ extension on String {
         return 'GPT-4';
       case ChatModel.gemini1_5Flash:
         return 'Gemini-1.5';
+      case ChatModel.kimi1_8:
+        return 'Kimi-1.8';
       default:
         return this;
     }
