@@ -1,4 +1,12 @@
 #include "flutter_window.h"
+#include <flutter/event_channel.h>
+#include <flutter/event_sink.h>
+#include <flutter/event_stream_handler_functions.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <windows.h>
+
+#include <memory>
 
 #include <optional>
 
@@ -8,6 +16,14 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
+
+static int GetBatteryLevel() {
+  SYSTEM_POWER_STATUS status;
+  if (GetSystemPowerStatus(&status) == 0 || status.BatteryLifePercent == 255) {
+    return -1;
+  }
+  return status.BatteryLifePercent;
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -25,6 +41,25 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  flutter::MethodChannel<> channel(
+    flutter_controller_->engine()->messenger(), "cat_ball.example.com/battery",
+    &flutter::StandardMethodCodec::GetInstance());
+    channel.SetMethodCallHandler(
+      [](const flutter::MethodCall<>& call,
+        std::unique_ptr<flutter::MethodResult<>> result) {
+          if (call.method_name() == "getBatteryLevel") {
+            int battery_level = GetBatteryLevel();
+            if (battery_level != -1) {
+              result->Success(battery_level);
+            } else {
+              result->Error("UNAVAILABLE", "Battery level not available.");
+            }
+          } else {
+            result->NotImplemented();
+          }
+      });
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
