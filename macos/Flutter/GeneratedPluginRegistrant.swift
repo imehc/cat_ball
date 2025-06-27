@@ -9,7 +9,7 @@ import bitsdojo_window_macos
 import path_provider_foundation
 import record_darwin
 import share_plus
-import sqflite
+import sqflite_darwin
 import url_launcher_macos
 
 func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {

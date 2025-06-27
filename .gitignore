@@ -5,9 +5,11 @@
 *.swp
 .DS_Store
 .atom/
+.build/
 .buildlog/
 .history
 .svn/
+.swiftpm/
 migrate_working_dir/
 
 # IntelliJ related
@@ -56,3 +58,8 @@ test/images_test.dart
 /packages/*
 !/packages/generate_mac_dmg
 !/packages/installer_background.png
+
+# l10n
+lib/l10n/app_localizations.dart
+lib/l10n/app_localizations_zh.dart
+lib/l10n/app_localizations_en.dart
