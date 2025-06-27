@@ -27,11 +27,11 @@ class GradientRingPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          const Color(0xFF79CCE9).withOpacity(0.0), // 上方透明
-          const Color(0xFF79CCE9).withOpacity(0.5), // 过渡颜色
+          const Color(0xFF79CCE9).withValues(alpha: 0.0), // 上方透明
+          const Color(0xFF79CCE9).withValues(alpha: 0.5), // 过渡颜色
           const Color(0xFF79CCE9), // 中间颜色
-          const Color(0xFF79CCE9).withOpacity(0.5), // 过渡颜色
-          const Color(0xFF79CCE9).withOpacity(0.0), // 下方透明
+          const Color(0xFF79CCE9).withValues(alpha: 0.5), // 过渡颜色
+          const Color(0xFF79CCE9).withValues(alpha: 0.0), // 下方透明
         ],
         stops: const [0.2, 0.4, 0.5, 0.6, 0.8], // 设置更多的颜色停止点
       ).createShader(Rect.fromCircle(center: center, radius: radius));
