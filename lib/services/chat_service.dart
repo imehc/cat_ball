@@ -1,6 +1,6 @@
 import 'package:dart_openai/dart_openai.dart';
 import 'dart:io';
-import 'package:flutter_tiktoken/flutter_tiktoken.dart';
+import 'package:tiktoken/tiktoken.dart';
 
 import '../injection.dart';
 import '../models/message.dart';
@@ -85,7 +85,7 @@ extension on List<OpenAIChatCompletionChoiceMessageModel> {
       {String model = ChatModel.gpt3_5Turbo}) {
     assert(maxTokens[model] != null, 'Model not supported');
     var messages = <OpenAIChatCompletionChoiceMessageModel>[];
-    final encoding = encodingForModel(model);
+    final encoding = getEncoding('cl100k_base'); // 使用 cl100k_base 编码
     final maxToken = maxTokens[model]!;
     int count = 0;
     if (isEmpty) return messages;
@@ -93,7 +93,8 @@ extension on List<OpenAIChatCompletionChoiceMessageModel> {
       final m = this[i];
       // 只处理文本内容
       final text = m.content?.first.text ?? '';
-      count = count + encoding.encode(m.role.toString() + text).length;
+      final tokens = encoding.encode(m.role.toString() + text);
+      count = count + tokens.length;
       if (count <= maxToken) {
         messages.insert(0, m);
       }
@@ -107,7 +108,7 @@ extension on List<Message> {
     return map(
       (e) => OpenAIChatCompletionChoiceMessageModel(
         content: [OpenAIChatCompletionChoiceMessageContentItemModel.text(e.content)],
-        role: e.isUser ? OpenAIChatMessageRole.user : OpenAIChatMessageRole.assistant,
+        role: e.isUser ? OpenAIChatMessageRole.user : OpenAIChatMessageRole.system,
       ),
     ).toList();
   }

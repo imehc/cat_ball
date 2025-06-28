@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'package:flutter_tiktoken/flutter_tiktoken.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:localstorage/localstorage.dart';
 
@@ -18,7 +17,6 @@ void main() async {
   //   SystemUiMode.manual,
   //   overlays: [SystemUiOverlay.bottom, SystemUiOverlay.top],
   // );
-  await TiktokenDataProcessCenter().initata();
   await initLocalStorage();
   await setupDatabse();
   await chatService.loadConfig();
