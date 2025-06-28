@@ -3,6 +3,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../injection.dart';
+import '../env/env.dart';
 part 'settings_state.freezed.dart';
 part 'settings_state.g.dart';
 
@@ -16,10 +17,10 @@ abstract class Settings with _$Settings {
   }) = _Settings;
 
   static Future<Settings> load() async {
-    final apiKey = localStorage.getItem<String>(SettingKey.apiKey.name);
-    final baseUrl = localStorage.getItem<String>(SettingKey.baseUrl.name);
-    final appTheme = await localStorage.getItem(SettingKey.appTheme.name) ??
-        ThemeMode.system.index;
+    final apiKey = localStorage.getItem<String>(SettingKey.apiKey.name) ?? Env.apiKey;
+    final baseUrl = localStorage.getItem<String>(SettingKey.baseUrl.name) ?? Env.baseUrl;
+    final appThemeIndex = localStorage.getItem<int>(SettingKey.appTheme.name);
+    final appTheme = appThemeIndex ?? ThemeMode.system.index;
     final locale = localStorage.getItem<String?>(SettingKey.locale.name);
 
     return Settings(
@@ -41,7 +42,7 @@ class SettingState extends _$SettingState {
   Future<void> setApiKey(String? apiKey) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      localStorage.setItem(SettingKey.apiKey.name, apiKey);
+      await localStorage.setItem(SettingKey.apiKey.name, apiKey);
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
       return settings.copyWith(apiKey: apiKey);
@@ -51,7 +52,7 @@ class SettingState extends _$SettingState {
   Future<void> setBaseUrl(String? baseUrl) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      localStorage.setItem(SettingKey.baseUrl.name, baseUrl);
+      await localStorage.setItem(SettingKey.baseUrl.name, baseUrl);
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
       return settings.copyWith(baseUrl: baseUrl);
@@ -61,7 +62,7 @@ class SettingState extends _$SettingState {
   Future<void> setAppTheme(ThemeMode theme) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      localStorage.setItem(SettingKey.appTheme.name, theme.index);
+      await localStorage.setItem(SettingKey.appTheme.name, theme.index);
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
       return settings.copyWith(appTheme: theme);
@@ -71,7 +72,11 @@ class SettingState extends _$SettingState {
   Future<void> setLocale(Locale? locale) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
-      localStorage.setItem(SettingKey.locale.name, locale?.languageCode);
+      if (locale == null) {
+        await localStorage.removeItem(SettingKey.locale.name);
+      } else {
+        await localStorage.setItem(SettingKey.locale.name, locale.languageCode);
+      }
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
       return settings.copyWith(locale: locale);

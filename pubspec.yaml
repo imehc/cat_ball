@@ -54,7 +54,6 @@ dependencies:
   record: ^6.0.0
   path_provider: ^2.1.5
   flutter_svg: ^2.2.0
-  localstorage: ^6.0.0
   bitsdojo_window: ^0.1.6
   screenshot: ^3.0.0
   file_picker: ^10.2.0
@@ -64,6 +63,7 @@ dependencies:
   intl: ^0.20.2
   fluttertoast: ^8.2.12
   tiktoken: ^1.0.0
+  shared_preferences: ^2.5.3
   # flutter_xx:
   #   git:
   #     url: https://xxxx.git

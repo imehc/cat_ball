@@ -22,7 +22,7 @@ class ChatService {
   /// 发送信息
   Future<OpenAIChatCompletionModel> sendChat(String content) async {
       final response = await OpenAI.instance.chat.create(
-        model: ChatModel.gpt3_5Turbo,
+        model: ChatModel.kimi1_8,
         messages: [
           OpenAIChatCompletionChoiceMessageModel(
             content: [OpenAIChatCompletionChoiceMessageContentItemModel.text(content)],
@@ -38,7 +38,7 @@ class ChatService {
   Future streamChat(
     List<Message> messages, {
     Function(String text)? onSuccess,
-    String model = ChatModel.gpt3_5Turbo,
+    String model = ChatModel.kimi1_8,
   }) async {
     final stream = OpenAI.instance.chat.createStream(
       model: model,
@@ -76,13 +76,14 @@ class ChatService {
 final maxTokens = {
   ChatModel.gpt3_5Turbo: 4096,
   ChatModel.gpt4: 8192,
+  ChatModel.kimi1_8: 8192,
   // ChatModel.gemini1_5Flash: 8192,
 };
 
 /// 处理chatgptToken
 extension on List<OpenAIChatCompletionChoiceMessageModel> {
   List<OpenAIChatCompletionChoiceMessageModel> limitMessagesWithChatGPT(
-      {String model = ChatModel.gpt3_5Turbo}) {
+      {String model = ChatModel.kimi1_8}) {
     assert(maxTokens[model] != null, 'Model not supported');
     var messages = <OpenAIChatCompletionChoiceMessageModel>[];
     final encoding = getEncoding('cl100k_base'); // 使用 cl100k_base 编码

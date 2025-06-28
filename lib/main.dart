@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:localstorage/localstorage.dart';
 
 import 'injection.dart';
 import 'intl.dart';
@@ -9,6 +8,7 @@ import 'router.dart';
 import 'states/settings_state.dart';
 import 'theme.dart';
 import 'utils.dart';
+import 'services/local_store.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +17,7 @@ void main() async {
   //   SystemUiMode.manual,
   //   overlays: [SystemUiOverlay.bottom, SystemUiOverlay.top],
   // );
-  await initLocalStorage();
+  await LocalStoreService.init();
   await setupDatabse();
   await chatService.loadConfig();
   initWindow();

@@ -15,7 +15,7 @@ class GptModel extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = useState<String>(ChatModel.gpt3_5Turbo);
+    final state = useState<String>(ChatModel.kimi1_8);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,

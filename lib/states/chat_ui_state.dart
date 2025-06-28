@@ -8,7 +8,7 @@ class ChatUiState {
   final String? editingMessageId; // 正在编辑的消息ID
   ChatUiState({
     this.requestLoading = false, 
-    this.model = ChatModel.gpt3_5Turbo,
+    this.model = ChatModel.kimi1_8,
     this.editingMessageId,
   });
 }
