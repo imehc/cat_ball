@@ -246,7 +246,7 @@ class SettingItemLanguage extends HookConsumerWidget {
     final locale = ref.watch(settingStateProvider).valueOrNull?.locale;
 
     return ListTile(
-      title: Text(AppIntl.of(context)!.settingThemeLabel),
+      title: Text(AppIntl.of(context)!.settingsLanguageLabel),
       subtitle: Row(
         children: [
           // 或者第三方元祖包 tuple
