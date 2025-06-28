@@ -50,17 +50,90 @@ cd cat_ball
 flutter pub get
 ```
 
-3. 运行应用
+3. 创建指定平台支持
+```bash
+flutter create --platforms [平台] .
+```
+
+4. 运行应用
 ```bash
 flutter run
 ```
 
 ## 配置
 
+### 应用配置
+
 在首次使用前，需要在设置中配置：
 
 1. **API Key**: 输入你的 OpenAI API Key
 2. **服务地址**: 可选，配置反向代理地址
+
+### Android 应用签名配置
+
+如果要发布 Android 应用到 Google Play Store，需要配置应用签名：
+
+#### 1. 生成签名证书
+
+**macOS/Linux:**
+```bash
+keytool -genkey -v -keystore ~/catBall-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
+```
+
+**Windows:**
+```bash
+keytool -genkey -v -keystore D:\project\flutter\chatgpt\catBall-keystore.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
+```
+
+#### 2. 创建 key.properties 文件
+
+在 `android/` 目录下创建 `key.properties` 文件：
+
+```properties
+storePassword=your_store_password
+keyPassword=your_key_password
+keyAlias=catBall
+storeFile=/path/to/your/catBall-keystore.jks
+```
+
+**示例配置：**
+```properties
+storePassword=catball
+keyPassword=catball
+keyAlias=catBall
+storeFile=/Users/username/catBall-keystore.jks
+```
+
+#### 3. 更新 build.gradle.kts
+
+在 `android/app/build.gradle.kts` 中添加签名配置：
+
+```kotlin
+android {
+    // ... 其他配置 ...
+    
+    signingConfigs {
+        create("release") {
+            keyAlias = "catBall"
+            keyPassword = "your_key_password"
+            storeFile = file("/path/to/your/catBall-keystore.jks")
+            storePassword = "your_store_password"
+        }
+    }
+    
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+```
+
+#### 4. 构建发布版本
+
+```bash
+flutter build apk --release
+```
 
 ## 许可证
 

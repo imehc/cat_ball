@@ -125,32 +125,33 @@ class ReceivedMessageItem extends HookConsumerWidget {
   }
 
   void _showContextMenu(BuildContext context, WidgetRef ref) {
-    final RenderBox overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
     final RenderBox button = context.findRenderObject() as RenderBox;
     final buttonPosition = button.localToGlobal(Offset.zero, ancestor: overlay);
     final buttonSize = button.size;
-    
+
     // 计算更准确的位置，避免菜单超出屏幕边界
     final menuWidth = 160.0; // 预估菜单宽度
     double left = buttonPosition.dx + buttonSize.width - menuWidth; // 靠右对齐
     double top = buttonPosition.dy + buttonSize.height + 8; // 在消息下方8px
-    
+
     // 确保菜单不会超出屏幕右边界
     if (left + menuWidth > overlay.size.width) {
       left = overlay.size.width - menuWidth - 16; // 留16px边距
     }
-    
+
     // 确保菜单不会超出屏幕左边界
     if (left < 16) {
       left = 16;
     }
-    
+
     // 如果下方空间不足，显示在消息上方
     final menuHeight = 80.0; // 预估菜单高度
     if (top + menuHeight > overlay.size.height) {
       top = buttonPosition.dy - menuHeight - 8;
     }
-    
+
     final RelativeRect position = RelativeRect.fromLTRB(
       left,
       top,
@@ -165,8 +166,8 @@ class ReceivedMessageItem extends HookConsumerWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
       ),
-      color: isDarkMode(context) 
-          ? const Color(0xFF2C2C2C) 
+      color: isDarkMode(context)
+          ? const Color(0xFF2C2C2C)
           : const Color(0xFFFFFFFF),
       items: [
         _buildMenuItem(
@@ -192,13 +193,11 @@ class ReceivedMessageItem extends HookConsumerWidget {
     required bool isDestructive,
   }) {
     final isDark = isDarkMode(context);
-    final textColor = isDestructive 
-        ? Colors.red 
-        : (isDark ? Colors.white : Colors.black87);
-    final iconColor = isDestructive 
-        ? Colors.red 
-        : (isDark ? Colors.white70 : Colors.black54);
-    
+    final textColor =
+        isDestructive ? Colors.red : (isDark ? Colors.white : Colors.black87);
+    final iconColor =
+        isDestructive ? Colors.red : (isDark ? Colors.white70 : Colors.black54);
+
     return PopupMenuItem<String>(
       value: value,
       height: 48,
@@ -229,7 +228,7 @@ class ReceivedMessageItem extends HookConsumerWidget {
   void _copyMessageContent(BuildContext context, String content) {
     // 使用剪贴板复制内容
     Clipboard.setData(ClipboardData(text: content));
-    
+
     // 显示复制成功提示
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -239,8 +238,8 @@ class ReceivedMessageItem extends HookConsumerWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
         ),
-        backgroundColor: isDarkMode(context) 
-            ? const Color(0xFF2C2C2C) 
+        backgroundColor: isDarkMode(context)
+            ? const Color(0xFF2C2C2C)
             : const Color(0xFF323232),
       ),
     );
@@ -279,10 +278,10 @@ class SendMessageItem extends HookConsumerWidget {
       if (editController.text.trim().isNotEmpty) {
         // 更新消息内容
         ref.read(messageProvider.notifier).updateMessage(
-          message.id,
-          editController.text.trim(),
-        );
-        
+              message.id,
+              editController.text.trim(),
+            );
+
         // 删除该消息之后的所有消息
         final messages = ref.read(activeSessionMessagesProvider);
         final currentIndex = messages.indexWhere((msg) => msg.id == message.id);
@@ -291,10 +290,10 @@ class SendMessageItem extends HookConsumerWidget {
             ref.read(messageProvider.notifier).deleteMessage(messages[i].id);
           }
         }
-        
+
         // 退出编辑模式
         ref.read(chatUiProvider.notifier).setEditingMessage(null);
-        
+
         // 重新发送请求
         _requestChatGPT(ref, sessionId: message.sessionId);
       }
@@ -375,32 +374,33 @@ class SendMessageItem extends HookConsumerWidget {
   }
 
   void _showContextMenu(BuildContext context, WidgetRef ref) {
-    final RenderBox overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final RenderBox overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
     final RenderBox button = context.findRenderObject() as RenderBox;
     final buttonPosition = button.localToGlobal(Offset.zero, ancestor: overlay);
     final buttonSize = button.size;
-    
+
     // 计算更准确的位置，避免菜单超出屏幕边界
     final menuWidth = 160.0; // 预估菜单宽度
     double left = buttonPosition.dx + buttonSize.width - menuWidth; // 靠右对齐
     double top = buttonPosition.dy + buttonSize.height + 8; // 在消息下方8px
-    
+
     // 确保菜单不会超出屏幕右边界
     if (left + menuWidth > overlay.size.width) {
       left = overlay.size.width - menuWidth - 16; // 留16px边距
     }
-    
+
     // 确保菜单不会超出屏幕左边界
     if (left < 16) {
       left = 16;
     }
-    
+
     // 如果下方空间不足，显示在消息上方
     final menuHeight = 80.0; // 预估菜单高度
     if (top + menuHeight > overlay.size.height) {
       top = buttonPosition.dy - menuHeight - 8;
     }
-    
+
     final RelativeRect position = RelativeRect.fromLTRB(
       left,
       top,
@@ -415,8 +415,8 @@ class SendMessageItem extends HookConsumerWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
       ),
-      color: isDarkMode(context) 
-          ? const Color(0xFF2C2C2C) 
+      color: isDarkMode(context)
+          ? const Color(0xFF2C2C2C)
           : const Color(0xFFFFFFFF),
       items: [
         _buildMenuItem(
@@ -444,10 +444,12 @@ class SendMessageItem extends HookConsumerWidget {
     ).then((value) {
       if (value == 'edit') {
         ref.read(chatUiProvider.notifier).setEditingMessage(message.id);
-      } else if (value == 'copy') {
-        _copyMessageContent(context, message.content);
-      } else if (value == 'delete') {
-        _showDeleteConfirm(context, ref, message);
+      } else if (context.mounted) {
+        if (value == 'copy') {
+          _copyMessageContent(context, message.content);
+        } else if (value == 'delete') {
+          _showDeleteConfirm(context, ref, message);
+        }
       }
     });
   }
@@ -460,13 +462,11 @@ class SendMessageItem extends HookConsumerWidget {
     required bool isDestructive,
   }) {
     final isDark = isDarkMode(context);
-    final textColor = isDestructive 
-        ? Colors.red 
-        : (isDark ? Colors.white : Colors.black87);
-    final iconColor = isDestructive 
-        ? Colors.red 
-        : (isDark ? Colors.white70 : Colors.black54);
-    
+    final textColor =
+        isDestructive ? Colors.red : (isDark ? Colors.white : Colors.black87);
+    final iconColor =
+        isDestructive ? Colors.red : (isDark ? Colors.white70 : Colors.black54);
+
     return PopupMenuItem<String>(
       value: value,
       height: 48,
@@ -494,9 +494,10 @@ class SendMessageItem extends HookConsumerWidget {
     );
   }
 
-  Future<void> _showDeleteConfirm(BuildContext context, WidgetRef ref, Message message) async {
+  Future<void> _showDeleteConfirm(
+      BuildContext context, WidgetRef ref, Message message) async {
     if (!context.mounted) return;
-    
+
     return showDialog(
       context: context,
       builder: (context) {
@@ -529,7 +530,7 @@ class SendMessageItem extends HookConsumerWidget {
   void _copyMessageContent(BuildContext context, String content) {
     // 使用剪贴板复制内容
     Clipboard.setData(ClipboardData(text: content));
-    
+
     // 显示复制成功提示
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -539,8 +540,8 @@ class SendMessageItem extends HookConsumerWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
         ),
-        backgroundColor: isDarkMode(context) 
-            ? const Color(0xFF2C2C2C) 
+        backgroundColor: isDarkMode(context)
+            ? const Color(0xFF2C2C2C)
             : const Color(0xFF323232),
       ),
     );
@@ -700,7 +701,8 @@ void _requestChatGPT(
       messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
-        final message = _createMessage(text, id: id, isUser: false, sessionId: sessionId);
+        final message =
+            _createMessage(text, id: id, isUser: false, sessionId: sessionId);
         ref.read(messageProvider.notifier).upsertMessage(message);
       },
     );

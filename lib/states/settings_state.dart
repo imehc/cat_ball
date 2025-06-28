@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../injection.dart';
 import '../env/env.dart';
+import '../utils.dart';
 part 'settings_state.freezed.dart';
 part 'settings_state.g.dart';
 
@@ -65,6 +66,11 @@ class SettingState extends _$SettingState {
       await localStorage.setItem(SettingKey.appTheme.name, theme.index);
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
+      
+      // 更新系统UI样式
+      final brightness = _getBrightness(theme);
+      setSystemUIOverlayStyle(brightness);
+      
       return settings.copyWith(appTheme: theme);
     });
   }
@@ -81,6 +87,19 @@ class SettingState extends _$SettingState {
       chatService.loadConfig();
       return settings.copyWith(locale: locale);
     });
+  }
+  
+  Brightness _getBrightness(ThemeMode themeMode) {
+    switch (themeMode) {
+      case ThemeMode.light:
+        return Brightness.light;
+      case ThemeMode.dark:
+        return Brightness.dark;
+      case ThemeMode.system:
+        // 对于系统主题，我们使用默认的亮色主题
+        // 实际的主题切换会在MyApp中处理
+        return Brightness.light;
+    }
   }
 }
 

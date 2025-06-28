@@ -16,7 +16,9 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(AppIntl.of(context)!.settingsTitle)),
-      body: const SettingsWindow(),
+      body: conditionalSafeArea(
+        child: const SettingsWindow(),
+      ),
     );
   }
 }

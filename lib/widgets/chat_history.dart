@@ -17,7 +17,9 @@ class ChatHistoryScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(AppIntl.of(context)!.chatHistoryTitle),
       ),
-      body: const ChatHistoryWindow(),
+      body: conditionalSafeArea(
+        child: const ChatHistoryWindow(),
+      ),
     );
   }
 }

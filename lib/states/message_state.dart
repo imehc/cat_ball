@@ -68,7 +68,7 @@ final messageProvider =
     StateNotifierProvider<MessageList, List<Message>>((ref) => MessageList());
 
 @riverpod
-List<Message> activeSessionMessages(ActiveSessionMessagesRef ref) {
+List<Message> activeSessionMessages(Ref ref) {
   final active =
       ref.watch(sessionStateNotifierProvider).valueOrNull?.activeSession;
   final messages = ref.watch(

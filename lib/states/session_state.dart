@@ -1,4 +1,5 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../injection.dart';
@@ -64,7 +65,7 @@ class SessionStateNotifier extends _$SessionStateNotifier {
 }
 
 @riverpod
-Session? activeSession(ActiveSessionRef ref) {
+Session? activeSession(Ref ref) {
   final state = ref.watch(sessionStateNotifierProvider).valueOrNull;
   return state?.activeSession;
 }

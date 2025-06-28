@@ -4,6 +4,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../intl.dart';
 import '../states/session_state.dart';
+import '../utils.dart';
 import 'chat_history.dart';
 import 'chat_screen.dart';
 import 'desktop.dart';
@@ -77,28 +78,32 @@ class HomeScreen extends HookConsumerWidget {
           ),
         ],
       ),
-      body: const ChatScreen(),
+      body: conditionalSafeArea(
+        child: const ChatScreen(),
+      ),
       drawer: Drawer(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DrawerHeader(
-              decoration: BoxDecoration(color: Theme.of(context).primaryColor),
-              child: Text(
-                AppIntl.of(context)!.chatHistoryTitle,
-                style: const TextStyle(color: Colors.white, fontSize: 22),
+        child: conditionalSafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DrawerHeader(
+                decoration: BoxDecoration(color: Theme.of(context).primaryColor),
+                child: Text(
+                  AppIntl.of(context)!.chatHistoryTitle,
+                  style: const TextStyle(color: Colors.white, fontSize: 22),
+                ),
               ),
-            ),
-            const Expanded(child: ChatHistoryWindow()),
-            ListTile(
-              leading: const Icon(Icons.settings),
-              title: Text(AppIntl.of(context)!.settingsTitle),
-              onTap: () {
-                Navigator.of(context).pop();
-                GoRouter.of(context).push('/settings');
-              },
-            )
-          ],
+              const Expanded(child: ChatHistoryWindow()),
+              ListTile(
+                leading: const Icon(Icons.settings),
+                title: Text(AppIntl.of(context)!.settingsTitle),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  GoRouter.of(context).push('/settings');
+                },
+              )
+            ],
+          ),
         ),
       ),
     );

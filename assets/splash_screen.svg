@@ -1,0 +1,89 @@
+<svg width="400" height="800" viewBox="0 0 400 800" xmlns="http://www.w3.org/2000/svg">
+  <!-- 背景渐变 -->
+  <defs>
+    <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#A8D5D1;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#8BC5C1;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#6BB5B1;stop-opacity:1" />
+    </linearGradient>
+    
+    <!-- 猫球渐变 -->
+    <radialGradient id="catBallGradient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#FFFFFF;stop-opacity:1" />
+      <stop offset="70%" style="stop-color:#F0F8F7;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#E0F0EF;stop-opacity:1" />
+    </radialGradient>
+    
+    <!-- 装饰圆圈渐变 -->
+    <radialGradient id="circleGradient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#FFFFFF;stop-opacity:0.3" />
+      <stop offset="100%" style="stop-color:#FFFFFF;stop-opacity:0.1" />
+    </radialGradient>
+  </defs>
+  
+  <!-- 背景 -->
+  <rect width="400" height="800" fill="url(#bgGradient)"/>
+  
+  <!-- 装饰圆圈 -->
+  <circle cx="80" cy="120" r="40" fill="url(#circleGradient)"/>
+  <circle cx="320" cy="180" r="30" fill="url(#circleGradient)"/>
+  <circle cx="60" cy="300" r="25" fill="url(#circleGradient)"/>
+  <circle cx="340" cy="400" r="35" fill="url(#circleGradient)"/>
+  <circle cx="100" cy="500" r="20" fill="url(#circleGradient)"/>
+  <circle cx="300" cy="600" r="28" fill="url(#circleGradient)"/>
+  
+  <!-- 主要猫球 -->
+  <g transform="translate(200, 350)">
+    <!-- 猫球主体 -->
+    <circle cx="0" cy="0" r="80" fill="url(#catBallGradient)" stroke="#A8D5D1" stroke-width="3"/>
+    
+    <!-- 猫耳朵 -->
+    <path d="M -45 -60 L -25 -80 L -15 -60 Z" fill="#A8D5D1"/>
+    <path d="M 45 -60 L 25 -80 L 15 -60 Z" fill="#A8D5D1"/>
+    
+    <!-- 猫眼睛 -->
+    <ellipse cx="-25" cy="-20" rx="8" ry="12" fill="#2C3E50"/>
+    <ellipse cx="25" cy="-20" rx="8" ry="12" fill="#2C3E50"/>
+    
+    <!-- 眼睛高光 -->
+    <ellipse cx="-22" cy="-25" rx="3" ry="4" fill="#FFFFFF"/>
+    <ellipse cx="28" cy="-25" rx="3" ry="4" fill="#FFFFFF"/>
+    
+    <!-- 猫鼻子 -->
+    <ellipse cx="0" cy="-5" rx="3" ry="2" fill="#FF6B6B"/>
+    
+    <!-- 猫嘴巴 -->
+    <path d="M -8 5 Q 0 15 8 5" stroke="#2C3E50" stroke-width="2" fill="none"/>
+    
+    <!-- 猫胡须 -->
+    <line x1="-50" y1="-5" x2="-80" y2="-10" stroke="#2C3E50" stroke-width="1.5"/>
+    <line x1="-50" y1="0" x2="-80" y2="0" stroke="#2C3E50" stroke-width="1.5"/>
+    <line x1="-50" y1="5" x2="-80" y2="10" stroke="#2C3E50" stroke-width="1.5"/>
+    
+    <line x1="50" y1="-5" x2="80" y2="-10" stroke="#2C3E50" stroke-width="1.5"/>
+    <line x1="50" y1="0" x2="80" y2="0" stroke="#2C3E50" stroke-width="1.5"/>
+    <line x1="50" y1="5" x2="80" y2="10" stroke="#2C3E50" stroke-width="1.5"/>
+  </g>
+  
+  <!-- 应用名称 -->
+  <text x="200" y="520" text-anchor="middle" font-family="Arial, sans-serif" font-size="32" font-weight="bold" fill="#FFFFFF">
+    猫球
+  </text>
+  
+  <!-- 副标题 -->
+  <text x="200" y="550" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#FFFFFF" opacity="0.8">
+    AI 智能聊天
+  </text>
+  
+  <!-- 底部装饰元素 -->
+  <g transform="translate(200, 650)">
+    <!-- 聊天气泡 -->
+    <rect x="-30" y="-15" width="60" height="30" rx="15" fill="#FFFFFF" opacity="0.2"/>
+    <polygon points="-10,15 -15,25 -5,15" fill="#FFFFFF" opacity="0.2"/>
+    
+    <!-- 小圆点 -->
+    <circle cx="-15" cy="0" r="2" fill="#FFFFFF" opacity="0.6"/>
+    <circle cx="0" cy="0" r="2" fill="#FFFFFF" opacity="0.6"/>
+    <circle cx="15" cy="0" r="2" fill="#FFFFFF" opacity="0.6"/>
+  </g>
+</svg> 
