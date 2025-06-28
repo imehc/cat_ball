@@ -2,7 +2,6 @@ import 'package:cat_ball/intl.dart';
 import 'package:cat_ball/widgets/chat_gpt_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openai_api/openai_api.dart';
 
 void main() {
   testWidgets('GptModel Dropdown', (WidgetTester tester) async {
@@ -28,7 +27,7 @@ void main() {
   testWidgets('GptModel value', (WidgetTester tester) async {
     // Build our app and trigger a frame.
     const dropdown = GptModel(
-      active: Models.gpt4,
+      active: 'gpt-4',
     );
     await tester.pumpWidget(const MaterialApp(
       supportedLocales: AppIntl.supportedLocales,

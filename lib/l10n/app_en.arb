@@ -22,8 +22,6 @@
   "settingThemeLabel": "App theme",
   "settingsApiKeyTitle": "API Key",
   "settingsApiKeyHint": "Please input API Key",
-  "settingsHttpProxyTitle": "HTTP Proxy",
-  "settingsHttpProxyHint": "Please input HTTP Proxy",
   "settingsApiBaseTitle": "Reverse proxy URL",
   "settingsApiBaseHint": "Please input reverse proxy URL",
   "settingsLanguageLabel": "Language",

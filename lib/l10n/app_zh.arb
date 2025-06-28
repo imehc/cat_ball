@@ -22,8 +22,6 @@
   "settingThemeLabel": "主题",
   "settingsApiKeyTitle": "API Key",
   "settingsApiKeyHint": "请输入APi Key",
-  "settingsHttpProxyTitle": "HTTP代理",
-  "settingsHttpProxyHint": "请输入代理地址",
   "settingsApiBaseTitle": "OpenAI 服务地址",
   "settingsApiBaseHint": "请输入OpenAI服务地址",
   "settingsLanguageLabel": "语言",

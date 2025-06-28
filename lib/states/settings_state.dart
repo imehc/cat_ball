@@ -10,7 +10,6 @@ part 'settings_state.g.dart';
 abstract class Settings with _$Settings {
   const factory Settings({
     String? apiKey,
-    String? httpProxy,
     String? baseUrl,
     @Default(ThemeMode.system) ThemeMode appTheme,
     Locale? locale,
@@ -19,7 +18,6 @@ abstract class Settings with _$Settings {
   static Future<Settings> load() async {
     final apiKey = localStorage.getItem<String>(SettingKey.apiKey.name);
     final baseUrl = localStorage.getItem<String>(SettingKey.baseUrl.name);
-    final httpProxy = localStorage.getItem<String>(SettingKey.httpProxy.name);
     final appTheme = await localStorage.getItem(SettingKey.appTheme.name) ??
         ThemeMode.system.index;
     final locale = localStorage.getItem<String?>(SettingKey.locale.name);
@@ -27,7 +25,6 @@ abstract class Settings with _$Settings {
     return Settings(
       apiKey: apiKey,
       baseUrl: baseUrl,
-      httpProxy: httpProxy,
       appTheme: ThemeMode.values[appTheme],
       locale: locale == null ? null : Locale(locale),
     );
@@ -61,16 +58,6 @@ class SettingState extends _$SettingState {
     });
   }
 
-  Future<void> setHttpProxy(String? httpProxy) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() async {
-      localStorage.setItem(SettingKey.httpProxy.name, httpProxy);
-      final settings = state.valueOrNull ?? const Settings();
-      chatService.loadConfig();
-      return settings.copyWith(httpProxy: httpProxy);
-    });
-  }
-
   Future<void> setAppTheme(ThemeMode theme) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
@@ -95,7 +82,6 @@ class SettingState extends _$SettingState {
 enum SettingKey {
   apiKey,
   baseUrl,
-  httpProxy,
   appTheme,
   locale,
 }

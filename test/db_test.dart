@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cat_ball/models/session.dart';
 import 'package:cat_ball/data/dao/session_dao.dart';
 import 'package:cat_ball/data/database.dart';
-import 'package:openai_api/openai_api.dart';
 
 void main() {
   late AppDatabase db;
@@ -16,7 +15,7 @@ void main() {
 
   // 插入对话测试
   test("create session", () async {
-    final session = Session(title: 'hello', model: Models.gpt3_5Turbo);
+    final session = Session(title: 'hello', model: 'gpt-3.5-turbo');
     final r = await sessionDao.upsertSession(session);
     expect(r, 1);
     final s = await sessionDao.findSessionById(r);
@@ -29,7 +28,7 @@ void main() {
 
   // 删除对话测试
   test('delete session', () async {
-    final session = Session(title: 'hello', model: Models.gpt3_5Turbo);
+    final session = Session(title: 'hello', model: 'gpt-3.5-turbo');
     final r = await sessionDao.upsertSession(session);
     expect(r, isNotNull);
     await sessionDao.deleteSession(session.copyWith(id: r));

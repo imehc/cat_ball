@@ -33,8 +33,6 @@ class SettingsWindow extends HookConsumerWidget {
       children: [
         const SettingItemApiKey(),
         const Divider(),
-        const SettingItemHttpProxy(),
-        const Divider(),
         const SettingItemOpenAiBase(),
         const Divider(),
         const SettingItemAppTheme(),
@@ -177,33 +175,6 @@ class SettingItemApiKey extends HookConsumerWidget {
         );
         if (text == null) return;
         ref.read(settingStateProvider.notifier).setApiKey(text);
-      },
-    );
-  }
-}
-
-class SettingItemHttpProxy extends HookConsumerWidget {
-  const SettingItemHttpProxy({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final title = AppIntl.of(context)!.settingsHttpProxyTitle;
-    final hint = AppIntl.of(context)!.settingsHttpProxyHint;
-    final settings = ref.watch(settingStateProvider).valueOrNull;
-    final controller = useTextEditingController();
-
-    return ListTile(
-      title: Text(title),
-      subtitle: Text(settings?.httpProxy ?? ""), // http://localhost:7890
-      onTap: () async {
-        final text = await showEditor(
-          controller,
-          ref,
-          title,
-          text: settings?.httpProxy,
-          hint: hint,
-        );
-        if (text == null) return;
-        ref.read(settingStateProvider.notifier).setHttpProxy(text);
       },
     );
   }
