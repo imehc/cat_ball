@@ -1,24 +1,67 @@
-chat对话平台
+# 猫球 (Cat Ball)
 
-# 支持模型
-- [x] ChatGPT
-- [x] kimi
-- [ ] gemini
+一个基于 Flutter 的聊天应用，支持与 ChatGPT 进行对话。
 
-# 支持平台
-- [x] Android platform
-- [x] IOS platform
-- [x] MacOS platform
-- [x] Windows platform
-- [x] Linux platform
+## 功能特性
 
-> [相关课程](https://juejin.cn/book/7225159755164516352)
+- 💬 与 ChatGPT 进行实时对话
+- 🎤 语音输入支持
+- 🌙 深色/浅色主题切换
+- 📱 多平台支持 (iOS, Android, Web, Desktop)
+- 📝 聊天记录管理
+- 🔄 消息编辑功能
+- 📤 聊天记录导出 (Markdown, 图片)
+- 🌍 多语言支持 (中文, 英文)
 
-## 首次启动须知
+## 消息编辑功能
 
-首次启动项目时，请依次执行以下命令以生成必要的代码和资源：
+### 如何编辑消息
 
-```sh
-make build-runner
-make gen-assets
+1. **长按编辑**: 长按任何你发送的消息气泡，即可进入编辑模式
+2. **点击编辑按钮**: 点击消息下方的编辑图标进入编辑模式
+3. **编辑内容**: 在输入框中修改消息内容
+4. **保存更改**: 点击保存按钮或按回车键保存修改
+5. **取消编辑**: 点击取消按钮退出编辑模式
+
+### 编辑功能特点
+
+- ✅ 只支持编辑用户发送的消息
+- ✅ 编辑后消息时间戳会自动更新
+- ✅ 支持取消编辑操作
+- ✅ 编辑时输入框会显示当前消息内容
+- ✅ 支持删除消息功能
+
+## 开发环境
+
+- Flutter 3.0+
+- Dart 3.0+
+- Android Studio / VS Code
+
+## 安装和运行
+
+1. 克隆项目
+```bash
+git clone <repository-url>
+cd cat_ball
 ```
+
+2. 安装依赖
+```bash
+flutter pub get
+```
+
+3. 运行应用
+```bash
+flutter run
+```
+
+## 配置
+
+在首次使用前，需要在设置中配置：
+
+1. **API Key**: 输入你的 OpenAI API Key
+2. **服务地址**: 可选，配置反向代理地址
+
+## 许可证
+
+MIT License

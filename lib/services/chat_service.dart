@@ -11,7 +11,7 @@ class ChatService {
   late Settings settings;
 
   /// 获取配置
-  loadConfig() async {
+  Future<void> loadConfig() async {
     settings = await Settings.load();
     OpenAI.apiKey = settings.apiKey!;
     if (settings.baseUrl?.isNotEmpty ?? false) {

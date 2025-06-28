@@ -118,7 +118,7 @@ class TextInput extends HookConsumerWidget {
             horizontal: 16,
           ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          hintText: AppIntl.of(context)!.chatInputHint, // 显示在输入框的文字
+          hintText: AppIntl.of(context)!.chatInputHint,
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(24),
           ),
@@ -152,13 +152,13 @@ class TextInput extends HookConsumerWidget {
   }
 }
 
-_sendMessage(WidgetRef ref, TextEditingController controller) async {
+Future<void> _sendMessage(WidgetRef ref, TextEditingController controller) async {
   final content = controller.text;
   controller.clear();
   return __sendMessage(ref, content);
 }
 
-__sendMessage(WidgetRef ref, String content) async {
+Future<void> __sendMessage(WidgetRef ref, String content) async {
   Message message = _createMessage(content);
   final uiState = ref.watch(chatUiProvider);
   var active = ref.watch(activeSessionProvider);

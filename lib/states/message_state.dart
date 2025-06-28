@@ -38,6 +38,30 @@ class MessageList extends StateNotifier<List<Message>> {
       state = [...state]..[index] = message;
     }
   }
+
+  /// 更新消息内容
+  void updateMessage(String messageId, String newContent) {
+    final index = state.indexWhere((element) => element.id == messageId);
+    if (index != -1) {
+      final message = state[index];
+      final updatedMessage = message.copyWith(
+        content: newContent,
+        timestamp: DateTime.now(),
+      );
+      db.messageDao.upsertMessage(updatedMessage);
+      state = [...state]..[index] = updatedMessage;
+    }
+  }
+
+  /// 删除消息
+  void deleteMessage(String messageId) {
+    final index = state.indexWhere((element) => element.id == messageId);
+    if (index != -1) {
+      final message = state[index];
+      db.messageDao.deleteMessage(message);
+      state = [...state]..removeAt(index);
+    }
+  }
 }
 
 final messageProvider =

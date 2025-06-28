@@ -16,7 +16,7 @@ const uuid = Uuid();
 
 late AppDatabase db;
 
-setupDatabse() async {
+Future<void> setupDatabse() async {
   db = await initDatabase();
 }
 

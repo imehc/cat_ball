@@ -7,6 +7,10 @@
   "chatScreenTitle": "Chat",
   "delete": "Delete",
   "deleteConfirm": "Are you sure to delete?",
+  "editMessage": "Edit",
+  "saveMessage": "Save",
+  "editMessageHint": "Edit your message...",
+  "regenerateResponse": "Regenerate Response",
   "errorLabel": "Error",
   "errorMassgeInvalidApiKey": "Your API key is not valid.",
   "errorMessageNetworkError": "Network error, please check your network connectivity.",
@@ -32,5 +36,7 @@
   "unkonwSettingLabel": "Unknown",
   "inputIdentifierLabel": "Input identifier",
   "success": "Verification success",
-  "fail": "Verification failure"
+  "fail": "Verification failure",
+  "copy": "Copy",
+  "copiedToClipboard": "Copied to clipboard"
 }

@@ -7,6 +7,10 @@
   "chatScreenTitle": "聊天",
   "delete": "删除",
   "deleteConfirm": "你确定要删除么？",
+  "editMessage": "编辑",
+  "saveMessage": "保存",
+  "editMessageHint": "编辑你的消息…",
+  "regenerateResponse": "重新生成回复",
   "errorLabel": "错误",
   "errorMassgeInvalidApiKey": "你输入的API Key 不正确。",
   "errorMessageNetworkError": "网络异常，请检查网络是否正常。",
@@ -32,5 +36,7 @@
   "unkonwSettingLabel": "未设置",
   "inputIdentifierLabel": "输入识别码",
   "success": "验证成功",
-  "fail": "验证失败"
+  "fail": "验证失败",
+  "copy": "复制",
+  "copiedToClipboard": "已复制到剪贴板"
 }
