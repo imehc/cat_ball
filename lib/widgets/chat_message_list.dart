@@ -166,9 +166,7 @@ class ReceivedMessageItem extends HookConsumerWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
       ),
-      color: isDarkMode(context)
-          ? const Color(0xFF2C2C2C)
-          : const Color(0xFFFFFFFF),
+      color: Theme.of(context).cardColor,
       items: [
         _buildMenuItem(
           context: context,
@@ -232,15 +230,18 @@ class ReceivedMessageItem extends HookConsumerWidget {
     // 显示复制成功提示
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(AppIntl.of(context)!.copiedToClipboard),
+        content: Text(
+          AppIntl.of(context)!.copiedToClipboard,
+          style: TextStyle(
+            color: isDarkMode(context) ? Colors.white : Colors.black,
+          ),
+        ),
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
         ),
-        backgroundColor: isDarkMode(context)
-            ? const Color(0xFF2C2C2C)
-            : const Color(0xFF323232),
+        backgroundColor: Theme.of(context).colorScheme.surface,
       ),
     );
   }
@@ -415,9 +416,7 @@ class SendMessageItem extends HookConsumerWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
       ),
-      color: isDarkMode(context)
-          ? const Color(0xFF2C2C2C)
-          : const Color(0xFFFFFFFF),
+      color: Theme.of(context).cardColor,
       items: [
         _buildMenuItem(
           context: context,
@@ -534,7 +533,12 @@ class SendMessageItem extends HookConsumerWidget {
     // 显示复制成功提示
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(AppIntl.of(context)!.copiedToClipboard),
+        content: Text(
+          AppIntl.of(context)!.copiedToClipboard,
+          style: TextStyle(
+            color: isDarkMode(context) ? Colors.white : Colors.black,
+          ),
+        ),
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
