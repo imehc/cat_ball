@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -26,17 +26,14 @@ class ChatScreen extends HookConsumerWidget {
             },
           ),
           const Expanded(child: ChatMessageListWidget()),
-          const Divider(indent: 0, height: 16),
+          Container(
+            height: 0.5,
+            margin: const EdgeInsets.symmetric(vertical: 8),
+            color: CupertinoColors.separator.resolveFrom(context),
+          ),
           const ChatInput(),
         ],
       ),
     );
   }
 }
-
-// extension ModelString on String {
-//   Model toModel() {
-//     return Model.values.where((e) => e.value == this).firstOrNull ??
-//         Model.gpt3_5Turbo;
-//   }
-// }

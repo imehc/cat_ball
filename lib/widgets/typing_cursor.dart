@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 /// 只有动画样式的区别，三种选一种即可
@@ -43,7 +43,7 @@ class TypingCursor extends HookWidget {
         margin: const EdgeInsets.symmetric(vertical: 2),
         width: 6,
         height: 12,
-        color: Colors.black,
+        color: CupertinoColors.label.resolveFrom(context),
       ),
     );
   }

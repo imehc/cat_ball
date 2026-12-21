@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// 参考链接： https://github.com/vandadnp/flutter-tips-and-tricks/blob/main/tipsandtricks/multiple-gradients-in-container-in-flutter/multiple-gradients-in-container-in-flutter.md
 class GradientContainerWidget extends StatelessWidget {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -18,6 +18,7 @@ import '../tool/file.dart';
 import '../tool/share.dart';
 import '../theme.dart';
 import '../utils.dart';
+import 'settings_screen.dart';
 import 'typing_cursor.dart';
 
 class ChatMessageList extends HookConsumerWidget {
@@ -33,6 +34,7 @@ class ChatMessageList extends HookConsumerWidget {
 
     ref.listen(activeSessionMessagesProvider, (previous, next) {
       Future.delayed(const Duration(milliseconds: 50), () {
+        if (!listController.hasClients) return;
         listController.jumpTo(listController.position.maxScrollExtent);
         logger.t(
             "jump to bottom......${listController.position.maxScrollExtent}");
@@ -52,15 +54,14 @@ class ChatMessageList extends HookConsumerWidget {
               )
             : ReceivedMessageItem(
                 message: msg,
-                backgroundColor:
-                    isDarkMode(context) ? Colors.black : Colors.white,
+                backgroundColor: isDarkMode(context)
+                    ? CupertinoColors.secondarySystemBackground
+                        .resolveFrom(context)
+                    : CupertinoColors.white,
                 typing: index == messages.length - 1 && uiState.requestLoading,
               );
       },
-      separatorBuilder: (context, index) => const Divider(
-        height: 16,
-        color: Colors.transparent,
-      ), // 分割线样式
+      separatorBuilder: (context, index) => const SizedBox(height: 16),
       itemCount: messages.length,
     );
   }
@@ -74,7 +75,7 @@ class ReceivedMessageItem extends HookConsumerWidget {
   const ReceivedMessageItem({
     super.key,
     required this.message,
-    this.backgroundColor = Colors.white,
+    this.backgroundColor = CupertinoColors.white,
     this.radius = 8,
     this.typing = false,
   });
@@ -85,14 +86,11 @@ class ReceivedMessageItem extends HookConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.start,
       children: [
-        CircleAvatar(
-          backgroundColor: Colors.transparent,
-          child: Container(
-            color: Colors.transparent,
+        ClipOval(
+          child: SizedBox(
+            width: 40,
+            height: 40,
             child: SvgPicture.asset(Images.openaiChatgptIcon),
-            // child: ClipOval(
-            //   child: Image.asset('assets/icon/icon.png'),
-            // ),
           ),
         ),
         const SizedBox(width: 8),
@@ -125,125 +123,29 @@ class ReceivedMessageItem extends HookConsumerWidget {
   }
 
   void _showContextMenu(BuildContext context, WidgetRef ref) {
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
-    final RenderBox button = context.findRenderObject() as RenderBox;
-    final buttonPosition = button.localToGlobal(Offset.zero, ancestor: overlay);
-    final buttonSize = button.size;
-
-    // 计算更准确的位置，避免菜单超出屏幕边界
-    final menuWidth = 160.0; // 预估菜单宽度
-    double left = buttonPosition.dx + buttonSize.width - menuWidth; // 靠右对齐
-    double top = buttonPosition.dy + buttonSize.height + 8; // 在消息下方8px
-
-    // 确保菜单不会超出屏幕右边界
-    if (left + menuWidth > overlay.size.width) {
-      left = overlay.size.width - menuWidth - 16; // 留16px边距
-    }
-
-    // 确保菜单不会超出屏幕左边界
-    if (left < 16) {
-      left = 16;
-    }
-
-    // 如果下方空间不足，显示在消息上方
-    final menuHeight = 80.0; // 预估菜单高度
-    if (top + menuHeight > overlay.size.height) {
-      top = buttonPosition.dy - menuHeight - 8;
-    }
-
-    final RelativeRect position = RelativeRect.fromLTRB(
-      left,
-      top,
-      overlay.size.width - left - menuWidth,
-      overlay.size.height - top - menuHeight,
-    );
-
-    showMenu(
+    showCupertinoModalPopup<void>(
       context: context,
-      position: position,
-      elevation: 8,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-      color: Theme.of(context).cardColor,
-      items: [
-        _buildMenuItem(
-          context: context,
-          icon: Icons.copy_outlined,
-          label: AppIntl.of(context)!.copy,
-          value: 'copy',
-          isDestructive: false,
-        ),
-      ],
-    ).then((value) {
-      if (value == 'copy' && context.mounted) {
-        _copyMessageContent(context, message.content);
-      }
-    });
-  }
-
-  PopupMenuItem<String> _buildMenuItem({
-    required BuildContext context,
-    required IconData icon,
-    required String label,
-    required String value,
-    required bool isDestructive,
-  }) {
-    final isDark = isDarkMode(context);
-    final textColor =
-        isDestructive ? Colors.red : (isDark ? Colors.white : Colors.black87);
-    final iconColor =
-        isDestructive ? Colors.red : (isDark ? Colors.white70 : Colors.black54);
-
-    return PopupMenuItem<String>(
-      value: value,
-      height: 48,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color: iconColor,
-            ),
-            const SizedBox(width: 12),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: textColor,
-              ),
-            ),
-          ],
+      builder: (BuildContext popupContext) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(popupContext).pop();
+              _copyMessageContent(context, message.content);
+            },
+            child: Text(AppIntl.of(context)!.copy),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(popupContext).pop(),
+          child: Text(AppIntl.of(context)!.cancel),
         ),
       ),
     );
   }
 
   void _copyMessageContent(BuildContext context, String content) {
-    // 使用剪贴板复制内容
     Clipboard.setData(ClipboardData(text: content));
-
-    // 显示复制成功提示
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          AppIntl.of(context)!.copiedToClipboard,
-          style: TextStyle(
-            color: isDarkMode(context) ? Colors.white : Colors.black,
-          ),
-        ),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-        ),
-        backgroundColor: Theme.of(context).colorScheme.surface,
-      ),
-    );
+    showToast(AppIntl.of(context)!.copiedToClipboard);
   }
 }
 
@@ -254,7 +156,7 @@ class SendMessageItem extends HookConsumerWidget {
   const SendMessageItem({
     super.key,
     required this.message,
-    this.backgroundColor = Colors.white,
+    this.backgroundColor = CupertinoColors.white,
     this.radius = 8,
   });
 
@@ -285,7 +187,8 @@ class SendMessageItem extends HookConsumerWidget {
 
         // 删除该消息之后的所有消息
         final messages = ref.read(activeSessionMessagesProvider);
-        final currentIndex = messages.indexWhere((msg) => msg.id == message.id);
+        final currentIndex =
+            messages.indexWhere((msg) => msg.id == message.id);
         if (currentIndex != -1) {
           for (int i = currentIndex + 1; i < messages.length; i++) {
             ref.read(messageProvider.notifier).deleteMessage(messages[i].id);
@@ -328,12 +231,10 @@ class SendMessageItem extends HookConsumerWidget {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        TextField(
+                        CupertinoTextField(
                           controller: editController,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                          ),
+                          decoration: null,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
                           style: const TextStyle(fontSize: 14),
                           maxLines: null,
                           autofocus: true,
@@ -341,14 +242,20 @@ class SendMessageItem extends HookConsumerWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            TextButton(
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              minimumSize: Size.zero,
                               onPressed: handleCancel,
                               child: Text(
                                 AppIntl.of(context)!.cancel,
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
-                            TextButton(
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              minimumSize: Size.zero,
                               onPressed: handleSave,
                               child: Text(
                                 AppIntl.of(context)!.saveMessage,
@@ -367,127 +274,57 @@ class SendMessageItem extends HookConsumerWidget {
           painter: Triangle(backgroundColor),
         ),
         const SizedBox(width: 8),
-        const CircleAvatar(
-          child: Text('A'),
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: CupertinoTheme.of(context).primaryColor,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: const Text(
+            'A',
+            style: TextStyle(
+              color: CupertinoColors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
       ],
     );
   }
 
   void _showContextMenu(BuildContext context, WidgetRef ref) {
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
-    final RenderBox button = context.findRenderObject() as RenderBox;
-    final buttonPosition = button.localToGlobal(Offset.zero, ancestor: overlay);
-    final buttonSize = button.size;
-
-    // 计算更准确的位置，避免菜单超出屏幕边界
-    final menuWidth = 160.0; // 预估菜单宽度
-    double left = buttonPosition.dx + buttonSize.width - menuWidth; // 靠右对齐
-    double top = buttonPosition.dy + buttonSize.height + 8; // 在消息下方8px
-
-    // 确保菜单不会超出屏幕右边界
-    if (left + menuWidth > overlay.size.width) {
-      left = overlay.size.width - menuWidth - 16; // 留16px边距
-    }
-
-    // 确保菜单不会超出屏幕左边界
-    if (left < 16) {
-      left = 16;
-    }
-
-    // 如果下方空间不足，显示在消息上方
-    final menuHeight = 80.0; // 预估菜单高度
-    if (top + menuHeight > overlay.size.height) {
-      top = buttonPosition.dy - menuHeight - 8;
-    }
-
-    final RelativeRect position = RelativeRect.fromLTRB(
-      left,
-      top,
-      overlay.size.width - left - menuWidth,
-      overlay.size.height - top - menuHeight,
-    );
-
-    showMenu(
+    showCupertinoModalPopup<void>(
       context: context,
-      position: position,
-      elevation: 8,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-      color: Theme.of(context).cardColor,
-      items: [
-        _buildMenuItem(
-          context: context,
-          icon: Icons.edit_outlined,
-          label: AppIntl.of(context)!.editMessage,
-          value: 'edit',
-          isDestructive: false,
-        ),
-        _buildMenuItem(
-          context: context,
-          icon: Icons.copy_outlined,
-          label: AppIntl.of(context)!.copy,
-          value: 'copy',
-          isDestructive: false,
-        ),
-        _buildMenuItem(
-          context: context,
-          icon: Icons.delete_outline,
-          label: AppIntl.of(context)!.delete,
-          value: 'delete',
-          isDestructive: true,
-        ),
-      ],
-    ).then((value) {
-      if (value == 'edit') {
-        ref.read(chatUiProvider.notifier).setEditingMessage(message.id);
-      } else if (context.mounted) {
-        if (value == 'copy') {
-          _copyMessageContent(context, message.content);
-        } else if (value == 'delete') {
-          _showDeleteConfirm(context, ref, message);
-        }
-      }
-    });
-  }
-
-  PopupMenuItem<String> _buildMenuItem({
-    required BuildContext context,
-    required IconData icon,
-    required String label,
-    required String value,
-    required bool isDestructive,
-  }) {
-    final isDark = isDarkMode(context);
-    final textColor =
-        isDestructive ? Colors.red : (isDark ? Colors.white : Colors.black87);
-    final iconColor =
-        isDestructive ? Colors.red : (isDark ? Colors.white70 : Colors.black54);
-
-    return PopupMenuItem<String>(
-      value: value,
-      height: 48,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color: iconColor,
-            ),
-            const SizedBox(width: 12),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: textColor,
-              ),
-            ),
-          ],
+      builder: (BuildContext popupContext) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(popupContext).pop();
+              ref.read(chatUiProvider.notifier).setEditingMessage(message.id);
+            },
+            child: Text(AppIntl.of(context)!.editMessage),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(popupContext).pop();
+              _copyMessageContent(context, message.content);
+            },
+            child: Text(AppIntl.of(context)!.copy),
+          ),
+          CupertinoActionSheetAction(
+            isDestructiveAction: true,
+            onPressed: () {
+              Navigator.of(popupContext).pop();
+              _showDeleteConfirm(context, ref, message);
+            },
+            child: Text(AppIntl.of(context)!.delete),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(popupContext).pop(),
+          child: Text(AppIntl.of(context)!.cancel),
         ),
       ),
     );
@@ -497,28 +334,26 @@ class SendMessageItem extends HookConsumerWidget {
       BuildContext context, WidgetRef ref, Message message) async {
     if (!context.mounted) return;
 
-    return showDialog(
+    return showCupertinoDialog<void>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
+      builder: (dialogContext) {
+        return CupertinoAlertDialog(
           title: Text(AppIntl.of(context)!.delete),
           content: Text(AppIntl.of(context)!.deleteConfirm),
           actions: [
-            TextButton(
+            CupertinoDialogAction(
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
               },
               child: Text(AppIntl.of(context)!.cancel),
             ),
-            TextButton(
+            CupertinoDialogAction(
+              isDestructiveAction: true,
               onPressed: () {
                 ref.read(messageProvider.notifier).deleteMessage(message.id);
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
               },
-              child: Text(
-                AppIntl.of(context)!.delete,
-                style: const TextStyle(color: Colors.redAccent),
-              ),
+              child: Text(AppIntl.of(context)!.delete),
             ),
           ],
         );
@@ -527,28 +362,8 @@ class SendMessageItem extends HookConsumerWidget {
   }
 
   void _copyMessageContent(BuildContext context, String content) {
-    // 使用剪贴板复制内容
     Clipboard.setData(ClipboardData(text: content));
-
-    // 显示复制成功提示
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          AppIntl.of(context)!.copiedToClipboard,
-          style: TextStyle(
-            color: isDarkMode(context) ? Colors.white : Colors.black,
-          ),
-        ),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-        ),
-        backgroundColor: isDarkMode(context)
-            ? const Color(0xFF2C2C2C)
-            : const Color(0xFF323232),
-      ),
-    );
+    showToast(AppIntl.of(context)!.copiedToClipboard);
   }
 }
 
@@ -627,7 +442,9 @@ class ChatMessageListWidget extends HookConsumerWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            IconButton(
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              minimumSize: Size.zero,
               onPressed: () async {
                 if (active == null) return;
                 if (isDesktop()) {
@@ -640,15 +457,13 @@ class ChatMessageListWidget extends HookConsumerWidget {
                   shareFiles([output]);
                 }
               },
-              icon: const Icon(Icons.text_snippet),
+              child: const Icon(CupertinoIcons.doc_text),
             ),
-            IconButton(
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              minimumSize: Size.zero,
               onPressed: () async {
                 if (active == null) return;
-                // 截取当前可视内容
-                // final docDir = await getApplicationDocumentsDirectory();
-                // screenshotController.captureAndSave(docDir.path);
-
                 // 截取全部
                 final renderbox = chatListKey.currentContext!.findRenderObject()
                     as RenderBox; // 获取渲染组件宽度
@@ -682,7 +497,7 @@ class ChatMessageListWidget extends HookConsumerWidget {
                   shareFiles([output]);
                 }
               },
-              icon: const Icon(Icons.image),
+              child: const Icon(CupertinoIcons.photo),
             ),
           ],
         ),

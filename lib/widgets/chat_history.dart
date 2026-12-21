@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,11 +13,19 @@ class ChatHistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(AppIntl.of(context)!.chatHistoryTitle),
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(AppIntl.of(context)!.chatHistoryTitle),
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          minimumSize: Size.zero,
+          onPressed: () {
+            GoRouter.of(context).push('/settings');
+          },
+          child: const Icon(CupertinoIcons.settings),
+        ),
       ),
-      body: conditionalSafeArea(
+      child: conditionalSafeArea(
         child: const ChatHistoryWindow(),
       ),
     );
@@ -43,7 +51,7 @@ class ChatHistoryWindow extends HookConsumerWidget {
           );
         },
         error: (err, stack) => Text('$err'),
-        loading: () => const CircularProgressIndicator(),
+        loading: () => const CupertinoActivityIndicator(),
       ),
     );
   }
@@ -59,17 +67,25 @@ class ChatHistoryItem extends HookConsumerWidget {
     final editMode = useState(false);
     final controller = useTextEditingController();
     controller.text = i.title;
+    final isSelected = state?.activeSession?.id == i.id;
 
-    return ListTile(
+    return CupertinoListTile(
+      backgroundColor: isSelected
+          ? CupertinoTheme.of(context).primaryColor.withValues(alpha: 0.15)
+          : CupertinoColors.transparent,
       title: editMode.value
           ? Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: CupertinoTextField(
                     controller: controller,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   ),
                 ),
-                IconButton(
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
                   onPressed: () {
                     final text = controller.text;
                     if (text.trim().isNotEmpty) {
@@ -79,30 +95,45 @@ class ChatHistoryItem extends HookConsumerWidget {
                       editMode.value = false;
                     }
                   },
-                  icon: const Icon(Icons.save),
+                  child: const Icon(CupertinoIcons.checkmark_alt, size: 20),
                 ),
-                IconButton(
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
                   onPressed: () {
                     editMode.value = false;
                   },
-                  icon: const Icon(Icons.cancel),
+                  child: const Icon(CupertinoIcons.xmark, size: 20),
                 ),
               ],
             )
           : Row(
               children: [
-                Expanded(child: Text(i.title)),
-                IconButton(
+                Expanded(
+                  child: Text(
+                    i.title,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
                   onPressed: () {
                     editMode.value = true;
                   },
-                  icon: const Icon(Icons.edit),
+                  child: const Icon(CupertinoIcons.pencil, size: 18),
                 ),
-                IconButton(
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: Size.zero,
                   onPressed: () {
                     _deleteConfirm(context, ref, i);
                   },
-                  icon: const Icon(Icons.delete, color: Colors.redAccent),
+                  child: const Icon(
+                    CupertinoIcons.delete,
+                    size: 18,
+                    color: CupertinoColors.destructiveRed,
+                  ),
                 ),
               ],
             ),
@@ -110,37 +141,34 @@ class ChatHistoryItem extends HookConsumerWidget {
         ref.read(sessionStateNotifierProvider.notifier).setActiveSession(i);
         if (!isDesktop()) GoRouter.of(context).pop();
       },
-      selected: state?.activeSession?.id == i.id,
     );
   }
 }
 
 Future _deleteConfirm(
     BuildContext context, WidgetRef ref, Session session) async {
-  return showDialog(
+  return showCupertinoDialog(
     context: context,
     builder: (context) {
-      return AlertDialog(
+      return CupertinoAlertDialog(
         title: Text(AppIntl.of(context)!.delete),
         content: Text(AppIntl.of(context)!.deleteConfirm),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             onPressed: () {
               Navigator.of(context).pop();
             },
             child: Text(AppIntl.of(context)!.cancel),
           ),
-          TextButton(
+          CupertinoDialogAction(
+            isDestructiveAction: true,
             onPressed: () {
               ref
                   .read(sessionStateNotifierProvider.notifier)
                   .deleteSession(session);
               Navigator.of(context).pop();
             },
-            child: Text(
-              AppIntl.of(context)!.delete,
-              style: const TextStyle(color: Colors.redAccent),
-            ),
+            child: Text(AppIntl.of(context)!.delete),
           ),
         ],
       );

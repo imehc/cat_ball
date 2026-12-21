@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -15,8 +15,8 @@ class DesktopHomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: DesktopWindow(
+    return CupertinoPageScaffold(
+      child: DesktopWindow(
         child: Row(
           children: [
             SizedBox(
@@ -27,15 +27,18 @@ class DesktopHomeScreen extends StatelessWidget {
                   const NewChatButton(),
                   const SizedBox(height: 8),
                   const Expanded(child: ChatHistoryWindow()),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.settings),
+                  Container(
+                    height: 0.5,
+                    color: CupertinoColors.separator.resolveFrom(context),
+                  ),
+                  CupertinoListTile(
+                    leading: const Icon(CupertinoIcons.settings),
                     title: Text(AppIntl.of(context)!.settingsTitle),
                     onTap: () {
-                      showDialog(
+                      showCupertinoDialog<void>(
                         context: context,
-                        builder: (context) {
-                          return AlertDialog(
+                        builder: (dialogContext) {
+                          return CupertinoAlertDialog(
                             title: Text(
                               AppIntl.of(context)!.settingsTitle,
                             ),
@@ -44,6 +47,13 @@ class DesktopHomeScreen extends StatelessWidget {
                               width: 400,
                               child: SettingsWindow(),
                             ),
+                            actions: [
+                              CupertinoDialogAction(
+                                onPressed: () =>
+                                    Navigator.of(dialogContext).pop(),
+                                child: Text(AppIntl.of(context)!.ok),
+                              ),
+                            ],
                           );
                         },
                       );
@@ -51,6 +61,10 @@ class DesktopHomeScreen extends StatelessWidget {
                   )
                 ],
               ),
+            ),
+            Container(
+              width: 0.5,
+              color: CupertinoColors.separator.resolveFrom(context),
             ),
             const Expanded(child: ChatScreen()),
           ],
@@ -64,47 +78,43 @@ class HomeScreen extends HookConsumerWidget {
   const HomeScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(AppIntl.of(context)!.chatScreenTitle),
-        actions: [
-          IconButton(
-            onPressed: () {
-              ref
-                  .read(sessionStateNotifierProvider.notifier)
-                  .setActiveSession(null);
-            },
-            icon: const Icon(Icons.add),
-          ),
-        ],
-      ),
-      body: conditionalSafeArea(
-        child: const ChatScreen(),
-      ),
-      drawer: Drawer(
-        child: conditionalSafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DrawerHeader(
-                decoration: BoxDecoration(color: Theme.of(context).primaryColor),
-                child: Text(
-                  AppIntl.of(context)!.chatHistoryTitle,
-                  style: const TextStyle(color: Colors.white, fontSize: 22),
-                ),
-              ),
-              const Expanded(child: ChatHistoryWindow()),
-              ListTile(
-                leading: const Icon(Icons.settings),
-                title: Text(AppIntl.of(context)!.settingsTitle),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  GoRouter.of(context).push('/settings');
-                },
-              )
-            ],
-          ),
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          minimumSize: Size.zero,
+          onPressed: () {
+            GoRouter.of(context).push('/history');
+          },
+          child: const Icon(CupertinoIcons.sidebar_left),
         ),
+        middle: Text(AppIntl.of(context)!.chatScreenTitle),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: Size.zero,
+              onPressed: () {
+                ref
+                    .read(sessionStateNotifierProvider.notifier)
+                    .setActiveSession(null);
+              },
+              child: const Icon(CupertinoIcons.add),
+            ),
+            CupertinoButton(
+              padding: const EdgeInsets.only(left: 6),
+              minimumSize: Size.zero,
+              onPressed: () {
+                GoRouter.of(context).push('/settings');
+              },
+              child: const Icon(CupertinoIcons.settings),
+            ),
+          ],
+        ),
+      ),
+      child: conditionalSafeArea(
+        child: const ChatScreen(),
       ),
     );
   }
@@ -115,30 +125,25 @@ class NewChatButton extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      title: SizedBox(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: SizedBox(
+        width: double.infinity,
         height: 40,
-        child: OutlinedButton.icon(
+        child: CupertinoButton.tinted(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          borderRadius: BorderRadius.circular(8),
           onPressed: () {
             ref
                 .read(sessionStateNotifierProvider.notifier)
                 .setActiveSession(null);
           },
-          icon: const Icon(Icons.add),
-          label: Text(AppIntl.of(context)!.newChatTitle),
-          style: ButtonStyle(
-            textStyle: WidgetStateProperty.all(
-              Theme.of(context).textTheme.titleMedium,
-            ),
-            iconSize: WidgetStateProperty.all(Theme.of(context).iconTheme.size),
-            iconColor: WidgetStateProperty.all(
-                Theme.of(context).textTheme.titleMedium?.color),
-            foregroundColor: WidgetStateProperty.all(
-                Theme.of(context).textTheme.titleMedium?.color),
-            alignment: Alignment.centerLeft,
-            shape: WidgetStateProperty.all(
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
+          child: Row(
+            children: [
+              const Icon(CupertinoIcons.add, size: 18),
+              const SizedBox(width: 8),
+              Text(AppIntl.of(context)!.newChatTitle),
+            ],
           ),
         ),
       ),

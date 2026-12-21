@@ -1,10 +1,11 @@
 import 'package:cat_ball/injection.dart';
 import 'package:cat_ball/utils.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../env/env.dart';
 import '../intl.dart';
 import '../states/settings_state.dart';
 import '../theme.dart';
@@ -14,9 +15,11 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(AppIntl.of(context)!.settingsTitle)),
-      body: conditionalSafeArea(
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(AppIntl.of(context)!.settingsTitle),
+      ),
+      child: conditionalSafeArea(
         child: const SettingsWindow(),
       ),
     );
@@ -33,17 +36,22 @@ class SettingsWindow extends HookConsumerWidget {
 
     return ListView(
       children: [
-        const SettingItemApiKey(),
-        const Divider(),
-        const SettingItemOpenAiBase(),
-        const Divider(),
-        const SettingItemAppTheme(),
-        const Divider(),
-        const SettingItemLanguage(),
+        CupertinoListSection.insetGrouped(
+          children: const [
+            SettingItemApiKey(),
+            SettingItemOpenAiBase(),
+          ],
+        ),
+        CupertinoListSection.insetGrouped(
+          children: const [
+            SettingItemAppTheme(),
+            SettingItemLanguage(),
+          ],
+        ),
         Container(
           alignment: Alignment.center,
-          margin: const EdgeInsets.only(top: 60),
-          child: IconButton(
+          margin: const EdgeInsets.only(top: 40),
+          child: CupertinoButton(
             onPressed: () async {
               if (state.value < 9) {
                 state.value++;
@@ -53,8 +61,7 @@ class SettingsWindow extends HookConsumerWidget {
               final result = await showAlertDialog(context);
               if (result != null && result.trim().isNotEmpty) {
                 if (result == "catball") {
-                  ref.read(settingStateProvider.notifier).setApiKey(
-                      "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");
+                  ref.read(settingStateProvider.notifier).setApiKey(Env.apiKey);
                   final s = ref.watch(settingStateProvider).valueOrNull;
                   showToast(succcessText);
                   logger.i(s);
@@ -78,7 +85,7 @@ class SettingsWindow extends HookConsumerWidget {
                 showToast(failText);
               }
             },
-            icon: const Icon(Icons.card_giftcard_sharp),
+            child: const Icon(CupertinoIcons.gift),
           ),
         ),
       ],
@@ -90,59 +97,44 @@ void showToast(String msg) {
   if (!isDesktop()) {
     Fluttertoast.showToast(
       msg: msg,
-      // toastLength: Toast.LENGTH_SHORT,
-      // gravity: ToastGravity.CENTER,
-      // timeInSecForIosWeb: 1,
     );
   }
 }
 
 Future<String?> showAlertDialog(BuildContext context) {
   final controller = TextEditingController();
-  //设置按钮
-  Widget cancelButton = TextButton(
-    child: Text(AppIntl.of(context)!.cancel),
-    onPressed: () {
-      Navigator.of(context).pop();
-      controller.clear();
-    },
-  );
-  Widget continueButton = TextButton(
-    child: Text(AppIntl.of(context)!.ok),
-    onPressed: () {
-      Navigator.of(context).pop(controller.text);
-      controller.clear();
-    },
-  );
-  //设置对话框
-  AlertDialog alert = AlertDialog(
-    title: Text(AppIntl.of(context)!.inputIdentifierLabel),
-    content: TextField(
-      controller: controller,
-      decoration: InputDecoration(
-        hintText: AppIntl.of(context)!.inputIdentifierLabel,
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(
-            color: isDarkMode(context)
-                ? Theme.of(context).primaryColorDark
-                : Theme.of(context).primaryColor,
+
+  return showCupertinoDialog<String>(
+    context: context,
+    builder: (BuildContext dialogContext) {
+      return CupertinoAlertDialog(
+        title: Text(AppIntl.of(context)!.inputIdentifierLabel),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CupertinoTextField(
+            controller: controller,
+            placeholder: AppIntl.of(context)!.inputIdentifierLabel,
           ),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      ),
-    ),
-    actions: [cancelButton, continueButton],
-  );
-
-  //显示对话框
-  return showDialog<String>(
-    context: context,
-    builder: (BuildContext context) {
-      return alert;
+        actions: [
+          CupertinoDialogAction(
+            child: Text(AppIntl.of(context)!.cancel),
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              controller.clear();
+            },
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            child: Text(AppIntl.of(context)!.ok),
+            onPressed: () {
+              final text = controller.text;
+              Navigator.of(dialogContext).pop(text);
+              controller.clear();
+            },
+          ),
+        ],
+      );
     },
   );
 }
@@ -158,14 +150,14 @@ class SettingItemApiKey extends HookConsumerWidget {
 
     final text = settings?.apiKey ?? "";
 
-    return ListTile(
+    return CupertinoListTile.notched(
       title: Text(title),
       subtitle: Text(
         text.isEmpty
             ? ""
-            // TODO: 更好处理方式
             : text.replaceRange(0, text.length, "*********************"),
-      ), // sk-xxx
+      ),
+      trailing: const CupertinoListTileChevron(),
       onTap: () async {
         final text = await showEditor(
           controller,
@@ -191,10 +183,10 @@ class SettingItemOpenAiBase extends HookConsumerWidget {
     final settings = ref.watch(settingStateProvider).valueOrNull;
     final controller = useTextEditingController();
 
-    return ListTile(
+    return CupertinoListTile.notched(
       title: Text(title),
-      subtitle:
-          Text(settings?.baseUrl ?? ""), // https://openai.mignsin.workers.dev
+      subtitle: Text(settings?.baseUrl ?? ""),
+      trailing: const CupertinoListTileChevron(),
       onTap: () async {
         final text = await showEditor(
           controller,
@@ -215,27 +207,41 @@ class SettingItemAppTheme extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appTheme = ref.watch(settingStateProvider).valueOrNull?.appTheme ??
-        ThemeMode.system;
+        AppThemeMode.system;
 
-    return ListTile(
-      title: Text(AppIntl.of(context)!.settingThemeLabel),
-      subtitle: Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          (ThemeMode.system, AppIntl.of(context)!.themeSystem),
-          (ThemeMode.light, AppIntl.of(context)!.themeLight),
-          (ThemeMode.dark, AppIntl.of(context)!.themeDark),
-        ]
-            .map(
-              (e) => RadioMenuButton(
-                value: e.$1,
-                groupValue: appTheme,
-                onChanged: (v) {
-                  ref.read(settingStateProvider.notifier).setAppTheme(e.$1);
-                },
-                child: Text(e.$2),
-              ),
-            )
-            .toList(),
+          Text(AppIntl.of(context)!.settingThemeLabel),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: CupertinoSlidingSegmentedControl<AppThemeMode>(
+              groupValue: appTheme,
+              onValueChanged: (v) {
+                if (v != null) {
+                  ref.read(settingStateProvider.notifier).setAppTheme(v);
+                }
+              },
+              children: {
+                AppThemeMode.system: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.themeSystem),
+                ),
+                AppThemeMode.light: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.themeLight),
+                ),
+                AppThemeMode.dark: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.themeDark),
+                ),
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -246,27 +252,42 @@ class SettingItemLanguage extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final locale = ref.watch(settingStateProvider).valueOrNull?.locale;
+    final selectedCode = locale?.languageCode ?? 'system';
 
-    return ListTile(
-      title: Text(AppIntl.of(context)!.settingsLanguageLabel),
-      subtitle: Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 或者第三方元祖包 tuple
-          (null, AppIntl.of(context)!.lanSystem),
-          (const Locale('en'), AppIntl.of(context)!.lanEn),
-          (const Locale('zh'), AppIntl.of(context)!.lanZh),
-        ]
-            .map(
-              (e) => RadioMenuButton(
-                value: e.$1,
-                groupValue: locale,
-                onChanged: (v) {
-                  ref.read(settingStateProvider.notifier).setLocale(v);
-                },
-                child: Text(e.$2),
-              ),
-            )
-            .toList(),
+          Text(AppIntl.of(context)!.settingsLanguageLabel),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: CupertinoSlidingSegmentedControl<String>(
+              groupValue: selectedCode,
+              onValueChanged: (v) {
+                if (v == null) return;
+                ref
+                    .read(settingStateProvider.notifier)
+                    .setLocale(v == 'system' ? null : Locale(v));
+              },
+              children: {
+                'system': Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.lanSystem),
+                ),
+                'en': Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.lanEn),
+                ),
+                'zh': Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(AppIntl.of(context)!.lanZh),
+                ),
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -281,15 +302,25 @@ Future<String?> showEditor(
   bool showPassword = false,
 }) async {
   controller.text = text ?? '';
-  return await showDialog(
+  return await showCupertinoDialog<String>(
     context: ref.context,
-    builder: (context) => AlertDialog(
+    builder: (context) => CupertinoAlertDialog(
+      title: Text(title),
+      content: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: CupertinoTextField(
+          obscureText: showPassword,
+          controller: controller,
+          placeholder: hint,
+        ),
+      ),
       actions: [
-        TextButton(
+        CupertinoDialogAction(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(AppIntl.of(context)!.cancel),
         ),
-        TextButton(
+        CupertinoDialogAction(
+          isDefaultAction: true,
           onPressed: () {
             // 注意不要直接传回 controller.text，可能会导致空值
             final text = controller.text;
@@ -299,12 +330,6 @@ Future<String?> showEditor(
           child: Text(AppIntl.of(context)!.ok),
         ),
       ],
-      title: Text(title),
-      content: TextField(
-        obscureText: showPassword,
-        controller: controller,
-        decoration: InputDecoration(hintText: hint),
-      ),
     ),
   );
 }

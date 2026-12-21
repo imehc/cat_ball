@@ -1,5 +1,5 @@
 import 'package:bitsdojo_window/bitsdojo_window.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 class DesktopWindow extends StatelessWidget {
   final Widget child;
@@ -8,9 +8,9 @@ class DesktopWindow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return WindowBorder(
-      color: Colors.grey,
+      color: CupertinoColors.systemGrey,
       child: Container(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: CupertinoTheme.of(context).scaffoldBackgroundColor,
         child: Stack(
           children: [
             child,
@@ -40,7 +40,7 @@ final closeButtonColors = WindowButtonColors(
     mouseOver: const Color(0xFFD32F2F),
     mouseDown: const Color(0xFFB71C1C),
     iconNormal: const Color(0xFF805306),
-    iconMouseOver: Colors.white);
+    iconMouseOver: CupertinoColors.white);
 
 class WindowButtons extends StatelessWidget {
   const WindowButtons({super.key});

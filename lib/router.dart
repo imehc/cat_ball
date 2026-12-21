@@ -15,7 +15,7 @@ final mobileRouter = GoRouter(
     ),
     GoRoute(
       path: '/history',
-      builder: (context, state) => const ChatHistoryWindow(),
+      builder: (context, state) => const ChatHistoryScreen(),
     ),
     GoRoute(
       path: '/settings',

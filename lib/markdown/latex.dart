@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as m;
@@ -64,7 +64,7 @@ class LatexNode extends SpanNode {
       onErrorFallback: (error) {
         return Text(
           textContent,
-          style: style.copyWith(color: Colors.red),
+          style: style.copyWith(color: CupertinoColors.systemRed),
         );
       },
     );

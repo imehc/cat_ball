@@ -1,47 +1,50 @@
 import 'package:cat_ball/intl.dart';
 import 'package:cat_ball/widgets/chat_gpt_model.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('GptModel Dropdown', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    const dropdown = GptModel(
+  testWidgets('GptModel Selector', (WidgetTester tester) async {
+    const selector = GptModel(
       active: null,
     );
-    await tester.pumpWidget(const MaterialApp(
+    await tester.pumpWidget(const CupertinoApp(
       supportedLocales: AppIntl.supportedLocales,
       localizationsDelegates: AppIntl.localizationsDelegates,
-      home: Scaffold(
-        body: SizedBox(
-          height: 32,
-          child: dropdown,
+      home: CupertinoPageScaffold(
+        child: SizedBox(
+          height: 48,
+          child: selector,
         ),
       ),
     ));
     await tester.pumpAndSettle();
+    expect(find.text('Kimi-1.8'), findsOneWidget);
+    expect(find.byType(CupertinoButton), findsOneWidget);
+
+    await tester.tap(find.byType(CupertinoButton));
+    await tester.pumpAndSettle();
     expect(find.text('GPT-3.5'), findsOneWidget);
-    expect(find.byType(DropdownMenuItem<String>), findsWidgets);
+    expect(find.text('GPT-4'), findsOneWidget);
   });
 
   testWidgets('GptModel value', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    const dropdown = GptModel(
+    const selector = GptModel(
       active: 'gpt-4',
     );
-    await tester.pumpWidget(const MaterialApp(
+    await tester.pumpWidget(const CupertinoApp(
       supportedLocales: AppIntl.supportedLocales,
       localizationsDelegates: AppIntl.localizationsDelegates,
-      home: Scaffold(
-        body: SizedBox(
-          height: 32,
-          child: dropdown,
+      home: CupertinoPageScaffold(
+        child: SizedBox(
+          height: 48,
+          child: selector,
         ),
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('GPT-3.5'), findsNothing);
-    expect(find.byType(DropdownMenuItem<String>), findsNothing);
+    expect(find.text('Kimi-1.8'), findsNothing);
+    expect(find.byType(CupertinoButton), findsNothing);
     expect(find.text('GPT-4'), findsOneWidget);
   });
 }

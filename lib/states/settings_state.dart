@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../injection.dart';
 import '../env/env.dart';
+import '../theme.dart';
 import '../utils.dart';
 part 'settings_state.freezed.dart';
 part 'settings_state.g.dart';
@@ -13,21 +14,23 @@ abstract class Settings with _$Settings {
   const factory Settings({
     String? apiKey,
     String? baseUrl,
-    @Default(ThemeMode.system) ThemeMode appTheme,
+    @Default(AppThemeMode.system) AppThemeMode appTheme,
     Locale? locale,
   }) = _Settings;
 
   static Future<Settings> load() async {
-    final apiKey = localStorage.getItem<String>(SettingKey.apiKey.name) ?? Env.apiKey;
-    final baseUrl = localStorage.getItem<String>(SettingKey.baseUrl.name) ?? Env.baseUrl;
+    final apiKey =
+        localStorage.getItem<String>(SettingKey.apiKey.name) ?? Env.apiKey;
+    final baseUrl =
+        localStorage.getItem<String>(SettingKey.baseUrl.name) ?? Env.baseUrl;
     final appThemeIndex = localStorage.getItem<int>(SettingKey.appTheme.name);
-    final appTheme = appThemeIndex ?? ThemeMode.system.index;
+    final appTheme = appThemeIndex ?? AppThemeMode.system.index;
     final locale = localStorage.getItem<String?>(SettingKey.locale.name);
 
     return Settings(
       apiKey: apiKey,
       baseUrl: baseUrl,
-      appTheme: ThemeMode.values[appTheme],
+      appTheme: AppThemeMode.values[appTheme],
       locale: locale == null ? null : Locale(locale),
     );
   }
@@ -60,17 +63,17 @@ class SettingState extends _$SettingState {
     });
   }
 
-  Future<void> setAppTheme(ThemeMode theme) async {
+  Future<void> setAppTheme(AppThemeMode theme) async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
       await localStorage.setItem(SettingKey.appTheme.name, theme.index);
       final settings = state.valueOrNull ?? const Settings();
       chatService.loadConfig();
-      
+
       // 更新系统UI样式
       final brightness = _getBrightness(theme);
       setSystemUIOverlayStyle(brightness);
-      
+
       return settings.copyWith(appTheme: theme);
     });
   }
@@ -88,14 +91,14 @@ class SettingState extends _$SettingState {
       return settings.copyWith(locale: locale);
     });
   }
-  
-  Brightness _getBrightness(ThemeMode themeMode) {
+
+  Brightness _getBrightness(AppThemeMode themeMode) {
     switch (themeMode) {
-      case ThemeMode.light:
+      case AppThemeMode.light:
         return Brightness.light;
-      case ThemeMode.dark:
+      case AppThemeMode.dark:
         return Brightness.dark;
-      case ThemeMode.system:
+      case AppThemeMode.system:
         // 对于系统主题，我们使用默认的亮色主题
         // 实际的主题切换会在MyApp中处理
         return Brightness.light;

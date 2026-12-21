@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 import '../intl.dart';
@@ -22,19 +22,41 @@ class GptModel extends HookWidget {
       children: [
         Text(AppIntl.of(context)!.modelSelectTitle),
         active == null
-            ? DropdownButton(
-                items: ChatModel.list.map((e) {
-                  return DropdownMenuItem(
-                    value: e,
-                    child: Text(e._label),
+            ? CupertinoButton(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                onPressed: () {
+                  showCupertinoModalPopup<void>(
+                    context: context,
+                    builder: (BuildContext popupContext) => CupertinoActionSheet(
+                      title: Text(AppIntl.of(context)!.modelSelectTitle),
+                      actions: ChatModel.list.map((e) {
+                        return CupertinoActionSheetAction(
+                          isDefaultAction: e == state.value,
+                          onPressed: () {
+                            state.value = e;
+                            onModelChanged?.call(e);
+                            Navigator.of(popupContext).pop();
+                          },
+                          child: Text(e._label),
+                        );
+                      }).toList(),
+                      cancelButton: CupertinoActionSheetAction(
+                        onPressed: () => Navigator.of(popupContext).pop(),
+                        child: Text(AppIntl.of(context)!.cancel),
+                      ),
+                    ),
                   );
-                }).toList(),
-                value: state.value,
-                onChanged: (String? item) {
-                  if (item == null) return;
-                  state.value = item;
-                  onModelChanged?.call(item);
                 },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(state.value._label),
+                    const SizedBox(width: 4),
+                    const Icon(CupertinoIcons.chevron_down, size: 14),
+                  ],
+                ),
               )
             : Padding(
                 padding: const EdgeInsets.all(8.0),

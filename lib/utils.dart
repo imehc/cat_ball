@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:bitsdojo_window/bitsdojo_window.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 /// 是否是桌面端
@@ -32,11 +32,11 @@ void initSystemUI() {
   // 设置系统UI样式
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
+      statusBarColor: CupertinoColors.transparent,
       statusBarIconBrightness: Brightness.dark,
       statusBarBrightness: Brightness.light,
-      systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarColor: CupertinoColors.transparent,
+      systemNavigationBarDividerColor: CupertinoColors.transparent,
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
@@ -45,18 +45,18 @@ void initSystemUI() {
 /// 设置系统UI样式
 void setSystemUIOverlayStyle(Brightness brightness) {
   if (isDesktop()) return;
-  
+
   SystemChrome.setSystemUIOverlayStyle(
     SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: brightness == Brightness.dark 
-          ? Brightness.light 
+      statusBarColor: CupertinoColors.transparent,
+      statusBarIconBrightness: brightness == Brightness.dark
+          ? Brightness.light
           : Brightness.dark,
       statusBarBrightness: brightness,
-      systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarDividerColor: Colors.transparent,
-      systemNavigationBarIconBrightness: brightness == Brightness.dark 
-          ? Brightness.light 
+      systemNavigationBarColor: CupertinoColors.transparent,
+      systemNavigationBarDividerColor: CupertinoColors.transparent,
+      systemNavigationBarIconBrightness: brightness == Brightness.dark
+          ? Brightness.light
           : Brightness.dark,
     ),
   );

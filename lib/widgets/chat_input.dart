@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -9,7 +9,6 @@ import '../models/session.dart';
 import '../states/chat_ui_state.dart';
 import '../states/message_state.dart';
 import '../states/session_state.dart';
-import '../theme.dart';
 
 class ChatInput extends HookConsumerWidget {
   const ChatInput({super.key});
@@ -22,10 +21,12 @@ class ChatInput extends HookConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
-          IconButton(
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: Size.zero,
             onPressed: () => voiceMode.value = !voiceMode.value,
-            icon: Icon(
-              voiceMode.value ? Icons.keyboard : Icons.keyboard_voice,
+            child: Icon(
+              voiceMode.value ? CupertinoIcons.keyboard : CupertinoIcons.mic,
             ),
           ),
           Expanded(
@@ -47,7 +48,8 @@ class AudioInput extends HookConsumerWidget {
     final uiState = ref.watch(chatUiProvider);
 
     return transcripting.value || uiState.requestLoading
-        ? ElevatedButton(
+        ? CupertinoButton.filled(
+            padding: const EdgeInsets.symmetric(vertical: 10),
             onPressed: null,
             child: Text(
               transcripting.value
@@ -81,7 +83,8 @@ class AudioInput extends HookConsumerWidget {
               recording.value = false;
               recorder.stop();
             },
-            child: ElevatedButton(
+            child: CupertinoButton.filled(
+              padding: const EdgeInsets.symmetric(vertical: 10),
               onPressed: () {},
               child: Text(
                 recording.value
@@ -111,40 +114,33 @@ class TextInput extends HookConsumerWidget {
 
     return SizedBox(
       height: 40,
-      child: TextField(
+      child: CupertinoTextField(
         controller: controller,
-        decoration: InputDecoration(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        placeholder: AppIntl.of(context)!.chatInputHint,
+        decoration: BoxDecoration(
+          color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
+          border: Border.all(
+            color: CupertinoColors.separator.resolveFrom(context),
           ),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          hintText: AppIntl.of(context)!.chatInputHint,
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(24),
-            borderSide: BorderSide(
-              color: isDarkMode(context)
-                  ? Theme.of(context).primaryColorDark
-                  : Theme.of(context).primaryColor,
-            ),
-          ),
-          suffixIcon: SizedBox(
-            width: 40,
-            child: uiState.requestLoading
-                ? const Center(
-                    child: SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
-                : IconButton(
-                    onPressed: handleSendtext,
-                    icon: const Icon(Icons.send),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        suffix: Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: uiState.requestLoading
+              ? const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: CupertinoActivityIndicator(radius: 10),
+                )
+              : CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: Size.zero,
+                  onPressed: handleSendtext,
+                  child: const Icon(
+                    CupertinoIcons.arrow_up_circle_fill,
+                    size: 28,
                   ),
-          ),
+                ),
         ),
         onSubmitted: (value) => handleSendtext(),
       ),
@@ -152,7 +148,8 @@ class TextInput extends HookConsumerWidget {
   }
 }
 
-Future<void> _sendMessage(WidgetRef ref, TextEditingController controller) async {
+Future<void> _sendMessage(
+    WidgetRef ref, TextEditingController controller) async {
   final content = controller.text;
   controller.clear();
   return __sendMessage(ref, content);
@@ -166,7 +163,6 @@ Future<void> __sendMessage(WidgetRef ref, String content) async {
   var sessionId = active?.id ?? 0;
   if (sessionId <= 0) {
     active = Session(title: content, model: uiState.model);
-    // final id = await db.sessionDao.upsertSession(active);
     active = await ref
         .read(sessionStateNotifierProvider.notifier)
         .upsertSession(active);

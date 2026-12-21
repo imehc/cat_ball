@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screenshot/screenshot.dart';
@@ -62,10 +62,7 @@ class ExportService {
                               message: msg,
                             ),
                       // 加上边距，
-                      const Divider(
-                        color: Colors.transparent,
-                        height: 16,
-                      )
+                      const SizedBox(height: 16),
                     ])
                 .expand((element) => element)
                 .toList(),

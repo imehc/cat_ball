@@ -1,28 +1,27 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
-final darkThemeData = ThemeData.dark().copyWith(
-  appBarTheme: const AppBarTheme(
-    systemOverlayStyle: SystemUiOverlayStyle.light,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-  ),
-  scaffoldBackgroundColor: Colors.black,
+enum AppThemeMode {
+  system,
+  light,
+  dark,
+}
+
+const _seedPrimaryColor = Color(0xFF4A9E96);
+
+const darkThemeData = CupertinoThemeData(
+  brightness: Brightness.dark,
+  primaryColor: Color(0xFFA8D5D1),
+  scaffoldBackgroundColor: CupertinoColors.black,
+  barBackgroundColor: Color(0xCC1C1C1E),
 );
 
-final lightThemeData = ThemeData(
-  colorScheme: ColorScheme.fromSeed(
-    seedColor: const Color(0xFFA8D5D1),
-  ),
-  appBarTheme: const AppBarTheme(
-    systemOverlayStyle: SystemUiOverlayStyle.dark,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-  ),
-  scaffoldBackgroundColor: Colors.white,
+const lightThemeData = CupertinoThemeData(
+  brightness: Brightness.light,
+  primaryColor: _seedPrimaryColor,
+  scaffoldBackgroundColor: CupertinoColors.systemGroupedBackground,
+  barBackgroundColor: Color(0xCCF9F9F9),
 );
 
 bool isDarkMode(BuildContext context) {
-  final currentBrightness = Theme.of(context).brightness;
-  return currentBrightness == Brightness.dark;
+  return CupertinoTheme.brightnessOf(context) == Brightness.dark;
 }
