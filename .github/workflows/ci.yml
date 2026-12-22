@@ -61,8 +61,8 @@ jobs:
       - name: Build Android APK
         run: flutter build apk --release
 
-  build-ios:
-    name: Build iOS
+  build-apple:
+    name: Build iOS & macOS
     needs: check
     runs-on: macos-latest
     steps:
@@ -74,17 +74,6 @@ jobs:
 
       - name: Build iOS (no codesign)
         run: flutter build ios --release --no-codesign
-
-  build-macos:
-    name: Build macOS
-    needs: check
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-flutter
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
 
       - name: Build macOS
         run: flutter build macos --release
@@ -136,8 +125,7 @@ jobs:
     needs:
       - check
       - build-android
-      - build-ios
-      - build-macos
+      - build-apple
       - build-windows
       - build-linux
     steps:
@@ -145,22 +133,19 @@ jobs:
         env:
           CHECK_RESULT: ${{ needs.check.result }}
           ANDROID_RESULT: ${{ needs.build-android.result }}
-          IOS_RESULT: ${{ needs.build-ios.result }}
-          MACOS_RESULT: ${{ needs.build-macos.result }}
+          APPLE_RESULT: ${{ needs.build-apple.result }}
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
           LINUX_RESULT: ${{ needs.build-linux.result }}
         run: |
           echo "check:         $CHECK_RESULT"
           echo "build-android: $ANDROID_RESULT"
-          echo "build-ios:     $IOS_RESULT"
-          echo "build-macos:   $MACOS_RESULT"
+          echo "build-apple:   $APPLE_RESULT"
           echo "build-windows: $WINDOWS_RESULT"
           echo "build-linux:   $LINUX_RESULT"
           for result in \
             "$CHECK_RESULT" \
             "$ANDROID_RESULT" \
-            "$IOS_RESULT" \
-            "$MACOS_RESULT" \
+            "$APPLE_RESULT" \
             "$WINDOWS_RESULT" \
             "$LINUX_RESULT"; do
             if [ "$result" != "success" ]; then
