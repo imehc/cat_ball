@@ -1,9 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
-enum Direction {
-  left,
-  right,
-}
+enum Direction { left, right }
 
 class InnerCircleAnglePainter extends CustomPainter {
   final double circleSize;
@@ -29,8 +26,9 @@ class InnerCircleAnglePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     Paint paint = Paint()
-      ..shader = linearGradient
-          .createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+      ..shader = linearGradient.createShader(
+        Rect.fromLTWH(0, 0, size.width, size.height),
+      );
     Path path = Path();
     path
       ..moveTo(radius, 0)

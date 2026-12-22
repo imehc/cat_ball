@@ -27,9 +27,12 @@ class TypingCursor extends HookWidget {
     });
     // 使用 useAnimation 获取动画的值，然后使用 Opacity 将其应用到 Widget 上
     // 当动画播放完成时，动画的值为 1，当动画反转完成时，动画的值为 0
-    final opacity = useAnimation(Tween<double>(begin: 0, end: 0)
-        .chain(CurveTween(curve: Curves.easeIn))
-        .animate(ac));
+    final opacity = useAnimation(
+      Tween<double>(
+        begin: 0,
+        end: 0,
+      ).chain(CurveTween(curve: Curves.easeIn)).animate(ac),
+    );
     // 当动画不再播放时，正向播放动画, 也就是说，当动画播放完成时，会自动反转动画
     // 这样就可以实现一个来回闪烁的光标
     // 这里要特别注意，需要判断是不是正在播放动画，如果已经正在进行中，就不要再次播放了

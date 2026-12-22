@@ -23,12 +23,10 @@ void initWindow() {
 /// 初始化系统UI设置
 void initSystemUI() {
   if (isDesktop()) return;
-  
+
   // 启用系统UI，包括状态栏和导航栏
-  SystemChrome.setEnabledSystemUIMode(
-    SystemUiMode.edgeToEdge,
-  );
-  
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
   // 设置系统UI样式
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

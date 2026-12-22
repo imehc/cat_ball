@@ -149,7 +149,9 @@ class TextInput extends HookConsumerWidget {
 }
 
 Future<void> _sendMessage(
-    WidgetRef ref, TextEditingController controller) async {
+  WidgetRef ref,
+  TextEditingController controller,
+) async {
   final content = controller.text;
   controller.clear();
   return __sendMessage(ref, content);
@@ -172,17 +174,14 @@ Future<void> __sendMessage(WidgetRef ref, String content) async {
         .setActiveSession(active.copyWith(id: sessionId));
   }
 
-  ref.read(messageProvider.notifier).upsertMessage(
-        message.copyWith(sessionId: sessionId),
-      ); // 添加消息
+  ref
+      .read(messageProvider.notifier)
+      .upsertMessage(message.copyWith(sessionId: sessionId)); // 添加消息
 
   _requestChatGPT(ref, sessionId: sessionId);
 }
 
-void _requestChatGPT(
-  WidgetRef ref, {
-  int? sessionId,
-}) async {
+void _requestChatGPT(WidgetRef ref, {int? sessionId}) async {
   final uiState = ref.watch(chatUiProvider);
   ref.read(chatUiProvider.notifier).setRequestLoading(true);
   final messages = ref.watch(activeSessionMessagesProvider);
@@ -193,8 +192,12 @@ void _requestChatGPT(
       messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
-        final message =
-            _createMessage(text, id: id, isUser: false, sessionId: sessionId);
+        final message = _createMessage(
+          text,
+          id: id,
+          isUser: false,
+          sessionId: sessionId,
+        );
         ref.read(messageProvider.notifier).upsertMessage(message);
       },
     );

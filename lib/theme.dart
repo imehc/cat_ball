@@ -1,10 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
-enum AppThemeMode {
-  system,
-  light,
-  dark,
-}
+enum AppThemeMode { system, light, dark }
 
 const _seedPrimaryColor = Color(0xFF4A9E96);
 

@@ -7,11 +7,7 @@ import 'chat_model.dart';
 class GptModel extends HookWidget {
   final String? active;
   final Function(String model)? onModelChanged;
-  const GptModel({
-    super.key,
-    required this.active,
-    this.onModelChanged,
-  });
+  const GptModel({super.key, required this.active, this.onModelChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -23,30 +19,33 @@ class GptModel extends HookWidget {
         Text(AppIntl.of(context)!.modelSelectTitle),
         active == null
             ? CupertinoButton(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 minimumSize: Size.zero,
                 onPressed: () {
                   showCupertinoModalPopup<void>(
                     context: context,
-                    builder: (BuildContext popupContext) => CupertinoActionSheet(
-                      title: Text(AppIntl.of(context)!.modelSelectTitle),
-                      actions: ChatModel.list.map((e) {
-                        return CupertinoActionSheetAction(
-                          isDefaultAction: e == state.value,
-                          onPressed: () {
-                            state.value = e;
-                            onModelChanged?.call(e);
-                            Navigator.of(popupContext).pop();
-                          },
-                          child: Text(e._label),
-                        );
-                      }).toList(),
-                      cancelButton: CupertinoActionSheetAction(
-                        onPressed: () => Navigator.of(popupContext).pop(),
-                        child: Text(AppIntl.of(context)!.cancel),
-                      ),
-                    ),
+                    builder: (BuildContext popupContext) =>
+                        CupertinoActionSheet(
+                          title: Text(AppIntl.of(context)!.modelSelectTitle),
+                          actions: ChatModel.list.map((e) {
+                            return CupertinoActionSheetAction(
+                              isDefaultAction: e == state.value,
+                              onPressed: () {
+                                state.value = e;
+                                onModelChanged?.call(e);
+                                Navigator.of(popupContext).pop();
+                              },
+                              child: Text(e._label),
+                            );
+                          }).toList(),
+                          cancelButton: CupertinoActionSheetAction(
+                            onPressed: () => Navigator.of(popupContext).pop(),
+                            child: Text(AppIntl.of(context)!.cancel),
+                          ),
+                        ),
                   );
                 },
                 child: Row(

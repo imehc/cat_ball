@@ -22,13 +22,15 @@ class MessageList extends StateNotifier<List<Message>> {
   }
 
   void upsertMessage(Message partialMessage) {
-    final index =
-        state.indexWhere((element) => element.id == partialMessage.id);
+    final index = state.indexWhere(
+      (element) => element.id == partialMessage.id,
+    );
     var message = partialMessage;
     if (index > 0) {
       final msg = state[index];
       message = partialMessage.copyWith(
-          content: msg.content + partialMessage.content);
+        content: msg.content + partialMessage.content,
+      );
     }
     logger.d("message id ${message.toString()}");
     db.messageDao.upsertMessage(message); // 消息插入数据库中
@@ -64,16 +66,21 @@ class MessageList extends StateNotifier<List<Message>> {
   }
 }
 
-final messageProvider =
-    StateNotifierProvider<MessageList, List<Message>>((ref) => MessageList());
+final messageProvider = StateNotifierProvider<MessageList, List<Message>>(
+  (ref) => MessageList(),
+);
 
 @riverpod
 List<Message> activeSessionMessages(Ref ref) {
-  final active =
-      ref.watch(sessionStateNotifierProvider).valueOrNull?.activeSession;
+  final active = ref
+      .watch(sessionStateNotifierProvider)
+      .valueOrNull
+      ?.activeSession;
   final messages = ref.watch(
-    messageProvider.select((value) =>
-        value.where((element) => element.sessionId == active?.id).toList()),
+    messageProvider.select(
+      (value) =>
+          value.where((element) => element.sessionId == active?.id).toList(),
+    ),
   );
   return messages;
 }

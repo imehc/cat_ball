@@ -1,8 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 
-Future<String?> saveAs({
-  String? fileName,
-}) async {
+Future<String?> saveAs({String? fileName}) async {
   try {
     return await FilePicker.platform.saveFile(
       dialogTitle: 'Save as...',

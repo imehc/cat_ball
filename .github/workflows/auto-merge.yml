@@ -1,0 +1,107 @@
+name: Auto Merge Dependencies
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: Auto Merge Dependabot PR
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Merge eligible Dependabot PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const headSha = run.head_sha;
+
+            const prNumbers = new Set(
+              (run.pull_requests || []).map((pr) => pr.number)
+            );
+
+            if (prNumbers.size === 0) {
+              const { data: associatedPrs } =
+                await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  owner,
+                  repo,
+                  commit_sha: headSha,
+                });
+              for (const pr of associatedPrs) {
+                prNumbers.add(pr.number);
+              }
+            }
+
+            if (prNumbers.size === 0) {
+              core.info(`No pull requests associated with commit ${headSha}.`);
+              return;
+            }
+
+            for (const pull_number of prNumbers) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number,
+              });
+
+              if (pr.state !== 'open') {
+                core.info(`PR #${pull_number} is not open (${pr.state}), skipping.`);
+                continue;
+              }
+              if (pr.draft) {
+                core.info(`PR #${pull_number} is a draft, skipping.`);
+                continue;
+              }
+              if (pr.base.ref !== 'main') {
+                core.info(`PR #${pull_number} targets ${pr.base.ref} (not main), skipping.`);
+                continue;
+              }
+              if (pr.user?.login !== 'dependabot[bot]') {
+                core.info(`PR #${pull_number} author is ${pr.user?.login} (not dependabot[bot]), skipping.`);
+                continue;
+              }
+              if (pr.head.sha !== headSha) {
+                core.info(`PR #${pull_number} head SHA changed (${pr.head.sha} != ${headSha}), skipping.`);
+                continue;
+              }
+              if (pr.mergeable === false) {
+                core.warning(`PR #${pull_number} has merge conflicts, skipping until rebased.`);
+                continue;
+              }
+
+              core.info(`Squash-merging Dependabot PR #${pull_number}: ${pr.title}`);
+              await github.rest.pulls.merge({
+                owner,
+                repo,
+                pull_number,
+                sha: headSha,
+                merge_method: 'squash',
+              });
+              core.info(`Successfully merged PR #${pull_number}.`);
+
+              if (pr.head.repo?.full_name === `${owner}/${repo}`) {
+                try {
+                  await github.rest.git.deleteRef({
+                    owner,
+                    repo,
+                    ref: `heads/${pr.head.ref}`,
+                  });
+                  core.info(`Deleted branch ${pr.head.ref}.`);
+                } catch (err) {
+                  if (err.status === 422 || err.status === 404) {
+                    core.info(`Branch ${pr.head.ref} was already deleted.`);
+                  } else {
+                    throw err;
+                  }
+                }
+              }
+            }

@@ -1,5 +1,7 @@
 import 'package:dart_openai/dart_openai.dart';
+
 import 'dart:io';
+
 import 'package:tiktoken/tiktoken.dart';
 
 import '../injection.dart';
@@ -21,16 +23,18 @@ class ChatService {
 
   /// 发送信息
   Future<OpenAIChatCompletionModel> sendChat(String content) async {
-      final response = await OpenAI.instance.chat.create(
-        model: ChatModel.kimi1_8,
-        messages: [
-          OpenAIChatCompletionChoiceMessageModel(
-            content: [OpenAIChatCompletionChoiceMessageContentItemModel.text(content)],
-            role: OpenAIChatMessageRole.user,
-          ),
-        ],
-      );
-      return response;
+    final response = await OpenAI.instance.chat.create(
+      model: ChatModel.kimi1_8,
+      messages: [
+        OpenAIChatCompletionChoiceMessageModel(
+          content: [
+            OpenAIChatCompletionChoiceMessageContentItemModel.text(content),
+          ],
+          role: OpenAIChatMessageRole.user,
+        ),
+      ],
+    );
+    return response;
   }
 
   /// 流发送信息
@@ -82,8 +86,9 @@ final maxTokens = {
 
 /// 处理chatgptToken
 extension on List<OpenAIChatCompletionChoiceMessageModel> {
-  List<OpenAIChatCompletionChoiceMessageModel> limitMessagesWithChatGPT(
-      {String model = ChatModel.kimi1_8}) {
+  List<OpenAIChatCompletionChoiceMessageModel> limitMessagesWithChatGPT({
+    String model = ChatModel.kimi1_8,
+  }) {
     assert(maxTokens[model] != null, 'Model not supported');
     var messages = <OpenAIChatCompletionChoiceMessageModel>[];
     final encoding = getEncoding('cl100k_base'); // 使用 cl100k_base 编码
@@ -108,8 +113,12 @@ extension on List<Message> {
   List<OpenAIChatCompletionChoiceMessageModel> toChatMessages() {
     return map(
       (e) => OpenAIChatCompletionChoiceMessageModel(
-        content: [OpenAIChatCompletionChoiceMessageContentItemModel.text(e.content)],
-        role: e.isUser ? OpenAIChatMessageRole.user : OpenAIChatMessageRole.system,
+        content: [
+          OpenAIChatCompletionChoiceMessageContentItemModel.text(e.content),
+        ],
+        role: e.isUser
+            ? OpenAIChatMessageRole.user
+            : OpenAIChatMessageRole.system,
       ),
     ).toList();
   }

@@ -9,10 +9,7 @@ final router = isDesktop() ? desktopRouter : mobileRouter;
 
 final mobileRouter = GoRouter(
   routes: [
-    GoRoute(
-      path: '/',
-      builder: (context, state) => const HomeScreen(),
-    ),
+    GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/history',
       builder: (context, state) => const ChatHistoryScreen(),
@@ -26,9 +23,6 @@ final mobileRouter = GoRouter(
 
 final desktopRouter = GoRouter(
   routes: [
-    GoRoute(
-      path: '/',
-      builder: (context, state) => const DesktopHomeScreen(),
-    ),
+    GoRoute(path: '/', builder: (context, state) => const DesktopHomeScreen()),
   ],
 );

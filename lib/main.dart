@@ -20,9 +20,7 @@ void main() async {
   await setupDatabse();
   await chatService.loadConfig();
   initWindow();
-  runApp(const ProviderScope(
-    child: MyApp(),
-  ));
+  runApp(const ProviderScope(child: MyApp()));
 }
 
 class MyApp extends HookConsumerWidget {
@@ -33,7 +31,9 @@ class MyApp extends HookConsumerWidget {
     final settings = ref.watch(settingStateProvider).valueOrNull;
     final themeMode = settings?.appTheme ?? AppThemeMode.system;
     final brightness = _getBrightness(themeMode, context);
-    final theme = brightness == Brightness.dark ? darkThemeData : lightThemeData;
+    final theme = brightness == Brightness.dark
+        ? darkThemeData
+        : lightThemeData;
 
     // 根据主题模式设置系统UI样式
     WidgetsBinding.instance.addPostFrameCallback((_) {

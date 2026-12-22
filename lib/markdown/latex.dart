@@ -5,9 +5,10 @@ import 'package:markdown/markdown.dart' as m;
 
 /// 生成显示LaTeX的组件
 SpanNodeGeneratorWithTag latexGenerator = SpanNodeGeneratorWithTag(
-    tag: _latexTag,
-    generator: (e, config, visitor) =>
-        LatexNode(e.attributes, e.textContent, config));
+  tag: _latexTag,
+  generator: (e, config, visitor) =>
+      LatexNode(e.attributes, e.textContent, config),
+);
 
 const _latexTag = 'latex';
 

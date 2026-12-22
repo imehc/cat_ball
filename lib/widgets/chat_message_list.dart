@@ -37,7 +37,8 @@ class ChatMessageList extends HookConsumerWidget {
         if (!listController.hasClients) return;
         listController.jumpTo(listController.position.maxScrollExtent);
         logger.t(
-            "jump to bottom......${listController.position.maxScrollExtent}");
+          "jump to bottom......${listController.position.maxScrollExtent}",
+        );
       });
     });
 
@@ -55,8 +56,9 @@ class ChatMessageList extends HookConsumerWidget {
             : ReceivedMessageItem(
                 message: msg,
                 backgroundColor: isDarkMode(context)
-                    ? CupertinoColors.secondarySystemBackground
-                        .resolveFrom(context)
+                    ? CupertinoColors.secondarySystemBackground.resolveFrom(
+                        context,
+                      )
                     : CupertinoColors.white,
                 typing: index == messages.length - 1 && uiState.requestLoading,
               );
@@ -94,9 +96,7 @@ class ReceivedMessageItem extends HookConsumerWidget {
           ),
         ),
         const SizedBox(width: 8),
-        CustomPaint(
-          painter: Triangle(backgroundColor),
-        ),
+        CustomPaint(painter: Triangle(backgroundColor)),
         // 解决的Text过长
         Flexible(
           child: GestureDetector(
@@ -180,15 +180,13 @@ class SendMessageItem extends HookConsumerWidget {
     void handleSave() {
       if (editController.text.trim().isNotEmpty) {
         // 更新消息内容
-        ref.read(messageProvider.notifier).updateMessage(
-              message.id,
-              editController.text.trim(),
-            );
+        ref
+            .read(messageProvider.notifier)
+            .updateMessage(message.id, editController.text.trim());
 
         // 删除该消息之后的所有消息
         final messages = ref.read(activeSessionMessagesProvider);
-        final currentIndex =
-            messages.indexWhere((msg) => msg.id == message.id);
+        final currentIndex = messages.indexWhere((msg) => msg.id == message.id);
         if (currentIndex != -1) {
           for (int i = currentIndex + 1; i < messages.length; i++) {
             ref.read(messageProvider.notifier).deleteMessage(messages[i].id);
@@ -244,7 +242,9 @@ class SendMessageItem extends HookConsumerWidget {
                           children: [
                             CupertinoButton(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               minimumSize: Size.zero,
                               onPressed: handleCancel,
                               child: Text(
@@ -254,7 +254,9 @@ class SendMessageItem extends HookConsumerWidget {
                             ),
                             CupertinoButton(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               minimumSize: Size.zero,
                               onPressed: handleSave,
                               child: Text(
@@ -270,9 +272,7 @@ class SendMessageItem extends HookConsumerWidget {
             ),
           ),
         ),
-        CustomPaint(
-          painter: Triangle(backgroundColor),
-        ),
+        CustomPaint(painter: Triangle(backgroundColor)),
         const SizedBox(width: 8),
         Container(
           width: 40,
@@ -331,7 +331,10 @@ class SendMessageItem extends HookConsumerWidget {
   }
 
   Future<void> _showDeleteConfirm(
-      BuildContext context, WidgetRef ref, Message message) async {
+    BuildContext context,
+    WidgetRef ref,
+    Message message,
+  ) async {
     if (!context.mounted) return;
 
     return showCupertinoDialog<void>(
@@ -371,11 +374,7 @@ class MessageContent extends StatelessWidget {
   final Message message;
   final bool typing;
 
-  const MessageContent({
-    super.key,
-    required this.message,
-    this.typing = false,
-  });
+  const MessageContent({super.key, required this.message, this.typing = false});
 
   @override
   Widget build(BuildContext context) {
@@ -389,10 +388,7 @@ class MessageContent extends StatelessWidget {
         ...MarkdownGenerator(
           generators: [latexGenerator],
           inlineSyntaxList: [LatexSyntax()],
-        ).buildWidgets(
-          message.content,
-          config: config,
-        ),
+        ).buildWidgets(message.content, config: config),
         if (typing) const TypingCursor(),
       ],
     );
@@ -435,10 +431,11 @@ class ChatMessageListWidget extends HookConsumerWidget {
       key: chatListKey,
       children: [
         Expanded(
-            child: Screenshot(
-          controller: screenshotController,
-          child: ChatMessageList(listController: scrollController),
-        )),
+          child: Screenshot(
+            controller: screenshotController,
+            child: ChatMessageList(listController: scrollController),
+          ),
+        ),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -465,8 +462,9 @@ class ChatMessageListWidget extends HookConsumerWidget {
               onPressed: () async {
                 if (active == null) return;
                 // 截取全部
-                final renderbox = chatListKey.currentContext!.findRenderObject()
-                    as RenderBox; // 获取渲染组件宽度
+                final renderbox =
+                    chatListKey.currentContext!.findRenderObject()
+                        as RenderBox; // 获取渲染组件宽度
                 // listview滚动到底部
                 scrollController.animateTo(
                   scrollController.position.maxScrollExtent,
@@ -474,7 +472,8 @@ class ChatMessageListWidget extends HookConsumerWidget {
                   curve: Curves.linear,
                 );
                 // 计算 listview 所有的高度
-                final height = scrollController.position.maxScrollExtent +
+                final height =
+                    scrollController.position.maxScrollExtent +
                     scrollController.position.viewportDimension;
 
                 if (isDesktop()) {
@@ -506,10 +505,7 @@ class ChatMessageListWidget extends HookConsumerWidget {
   }
 }
 
-void _requestChatGPT(
-  WidgetRef ref, {
-  int? sessionId,
-}) async {
+void _requestChatGPT(WidgetRef ref, {int? sessionId}) async {
   final uiState = ref.watch(chatUiProvider);
   ref.read(chatUiProvider.notifier).setRequestLoading(true);
   final messages = ref.watch(activeSessionMessagesProvider);
@@ -520,8 +516,12 @@ void _requestChatGPT(
       messages.where((element) => element.isError != true).toList(),
       model: activeSession?.model ?? uiState.model,
       onSuccess: (text) {
-        final message =
-            _createMessage(text, id: id, isUser: false, sessionId: sessionId);
+        final message = _createMessage(
+          text,
+          id: id,
+          isUser: false,
+          sessionId: sessionId,
+        );
         ref.read(messageProvider.notifier).upsertMessage(message);
       },
     );

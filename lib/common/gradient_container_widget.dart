@@ -21,9 +21,7 @@ class GradientContainerWidget extends StatelessWidget {
           .map(
             (gradient) => Positioned.fill(
               child: Container(
-                decoration: BoxDecoration(
-                  gradient: gradient,
-                ),
+                decoration: BoxDecoration(gradient: gradient),
                 // 避免多次绘制widget
                 child: identical(linear.last, gradient) || linear.isEmpty
                     ? child
@@ -42,30 +40,21 @@ const _bottomRightGradient = LinearGradient(
   begin: Alignment.bottomCenter,
   end: Alignment.topCenter,
   stops: [0.4, 0.8],
-  colors: [
-    Color.fromARGB(255, 204, 208, 209),
-    _transparent,
-  ],
+  colors: [Color.fromARGB(255, 204, 208, 209), _transparent],
 );
 
 const _rightToLeftGradient = LinearGradient(
   begin: Alignment.centerRight,
   end: Alignment.centerLeft,
   stops: [0.5, 1],
-  colors: [
-    Color(0xFF793FDD),
-    Color(0xFFFF56B6),
-  ],
+  colors: [Color(0xFF793FDD), Color(0xFFFF56B6)],
 );
 
 const _leftToRightGradinet = LinearGradient(
   begin: Alignment.centerLeft,
   end: Alignment.centerRight,
   stops: [0.5, 1],
-  colors: [
-    Color(0xFF793FDD),
-    Color(0xFFFF56B6),
-  ],
+  colors: [Color(0xFF793FDD), Color(0xFFFF56B6)],
 );
 
 const _linear = [

@@ -25,9 +25,7 @@ class ChatHistoryScreen extends StatelessWidget {
           child: const Icon(CupertinoIcons.settings),
         ),
       ),
-      child: conditionalSafeArea(
-        child: const ChatHistoryWindow(),
-      ),
+      child: conditionalSafeArea(child: const ChatHistoryWindow()),
     );
   }
 }
@@ -42,12 +40,7 @@ class ChatHistoryWindow extends HookConsumerWidget {
       child: state.when(
         data: (state) {
           return ListView(
-            children: [
-              for (var i in state.sessionList)
-                ChatHistoryItem(
-                  i: i,
-                )
-            ],
+            children: [for (var i in state.sessionList) ChatHistoryItem(i: i)],
           );
         },
         error: (err, stack) => Text('$err'),
@@ -79,8 +72,10 @@ class ChatHistoryItem extends HookConsumerWidget {
                 Expanded(
                   child: CupertinoTextField(
                     controller: controller,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
                   ),
                 ),
                 CupertinoButton(
@@ -109,12 +104,7 @@ class ChatHistoryItem extends HookConsumerWidget {
             )
           : Row(
               children: [
-                Expanded(
-                  child: Text(
-                    i.title,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+                Expanded(child: Text(i.title, overflow: TextOverflow.ellipsis)),
                 CupertinoButton(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   minimumSize: Size.zero,
@@ -146,7 +136,10 @@ class ChatHistoryItem extends HookConsumerWidget {
 }
 
 Future _deleteConfirm(
-    BuildContext context, WidgetRef ref, Session session) async {
+  BuildContext context,
+  WidgetRef ref,
+  Session session,
+) async {
   return showCupertinoDialog(
     context: context,
     builder: (context) {

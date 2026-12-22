@@ -19,9 +19,7 @@ class SettingsScreen extends StatelessWidget {
       navigationBar: CupertinoNavigationBar(
         middle: Text(AppIntl.of(context)!.settingsTitle),
       ),
-      child: conditionalSafeArea(
-        child: const SettingsWindow(),
-      ),
+      child: conditionalSafeArea(child: const SettingsWindow()),
     );
   }
 }
@@ -37,16 +35,10 @@ class SettingsWindow extends HookConsumerWidget {
     return ListView(
       children: [
         CupertinoListSection.insetGrouped(
-          children: const [
-            SettingItemApiKey(),
-            SettingItemOpenAiBase(),
-          ],
+          children: const [SettingItemApiKey(), SettingItemOpenAiBase()],
         ),
         CupertinoListSection.insetGrouped(
-          children: const [
-            SettingItemAppTheme(),
-            SettingItemLanguage(),
-          ],
+          children: const [SettingItemAppTheme(), SettingItemLanguage()],
         ),
         Container(
           alignment: Alignment.center,
@@ -95,9 +87,7 @@ class SettingsWindow extends HookConsumerWidget {
 
 void showToast(String msg) {
   if (!isDesktop()) {
-    Fluttertoast.showToast(
-      msg: msg,
-    );
+    Fluttertoast.showToast(msg: msg);
   }
 }
 
@@ -206,7 +196,8 @@ class SettingItemAppTheme extends HookConsumerWidget {
   const SettingItemAppTheme({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appTheme = ref.watch(settingStateProvider).valueOrNull?.appTheme ??
+    final appTheme =
+        ref.watch(settingStateProvider).valueOrNull?.appTheme ??
         AppThemeMode.system;
 
     return Padding(

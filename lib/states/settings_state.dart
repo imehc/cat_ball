@@ -106,12 +106,7 @@ class SettingState extends _$SettingState {
   }
 }
 
-enum SettingKey {
-  apiKey,
-  baseUrl,
-  appTheme,
-  locale,
-}
+enum SettingKey { apiKey, baseUrl, appTheme, locale }
 
 @freezed
 class SettingItem with _$SettingItem {

@@ -10,10 +10,7 @@ import '../models/session.dart';
 import '../widgets/chat_message_list.dart';
 
 class ExportService {
-  Future<String?> exportMarkdown(
-    Session session, {
-    String? path,
-  }) async {
+  Future<String?> exportMarkdown(Session session, {String? path}) async {
     final messages = await db.messageDao.findMessagesBySessionId(session.id!);
     final buffer = StringBuffer();
     for (var element in messages) {
@@ -51,19 +48,19 @@ class ExportService {
           padding: const EdgeInsets.all(16), // 图片边距
           child: Column(
             children: messages
-                .map((msg) => [
-                      // 这里就是前面绘制消息列表的代码 复制过来即可
-                      msg.isUser
-                          ? SendMessageItem(
-                              message: msg,
-                              backgroundColor: const Color(0xFF8FE869),
-                            )
-                          : ReceivedMessageItem(
-                              message: msg,
-                            ),
-                      // 加上边距，
-                      const SizedBox(height: 16),
-                    ])
+                .map(
+                  (msg) => [
+                    // 这里就是前面绘制消息列表的代码 复制过来即可
+                    msg.isUser
+                        ? SendMessageItem(
+                            message: msg,
+                            backgroundColor: const Color(0xFF8FE869),
+                          )
+                        : ReceivedMessageItem(message: msg),
+                    // 加上边距，
+                    const SizedBox(height: 16),
+                  ],
+                )
                 .expand((element) => element)
                 .toList(),
           ),

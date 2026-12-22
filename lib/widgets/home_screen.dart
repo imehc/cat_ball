@@ -39,9 +39,7 @@ class DesktopHomeScreen extends StatelessWidget {
                         context: context,
                         builder: (dialogContext) {
                           return CupertinoAlertDialog(
-                            title: Text(
-                              AppIntl.of(context)!.settingsTitle,
-                            ),
+                            title: Text(AppIntl.of(context)!.settingsTitle),
                             content: const SizedBox(
                               height: 400,
                               width: 400,
@@ -58,7 +56,7 @@ class DesktopHomeScreen extends StatelessWidget {
                         },
                       );
                     },
-                  )
+                  ),
                 ],
               ),
             ),
@@ -113,9 +111,7 @@ class HomeScreen extends HookConsumerWidget {
           ],
         ),
       ),
-      child: conditionalSafeArea(
-        child: const ChatScreen(),
-      ),
+      child: conditionalSafeArea(child: const ChatScreen()),
     );
   }
 }

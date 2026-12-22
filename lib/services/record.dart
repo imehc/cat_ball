@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
@@ -20,7 +21,8 @@ class RecordService {
     await d.create(recursive: true);
 
     final file = File(
-        '${d.path}/${fileName ?? DateTime.now().microsecondsSinceEpoch}.m4a');
+      '${d.path}/${fileName ?? DateTime.now().microsecondsSinceEpoch}.m4a',
+    );
     logger.t('start path: ${file.path}');
 
     //iOS 和 macOS应用需要Uri格式

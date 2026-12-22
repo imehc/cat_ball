@@ -43,13 +43,14 @@ class Message {
 }
 
 extension MessageExtension on Message {
-  Message copyWith(
-      {String? id,
-      String? content,
-      bool? isUser,
-      DateTime? timestamp,
-      int? sessionId,
-      bool? isError}) {
+  Message copyWith({
+    String? id,
+    String? content,
+    bool? isUser,
+    DateTime? timestamp,
+    int? sessionId,
+    bool? isError,
+  }) {
     return Message(
       id: id ?? this.id,
       content: content ?? this.content,

@@ -7,7 +7,7 @@ class ChatUiState {
   final String model;
   final String? editingMessageId; // 正在编辑的消息ID
   ChatUiState({
-    this.requestLoading = false, 
+    this.requestLoading = false,
     this.model = ChatModel.kimi1_8,
     this.editingMessageId,
   });
@@ -43,4 +43,5 @@ class ChatUiStateProvider extends StateNotifier<ChatUiState> {
 }
 
 final chatUiProvider = StateNotifierProvider<ChatUiStateProvider, ChatUiState>(
-    (ref) => ChatUiStateProvider());
+  (ref) => ChatUiStateProvider(),
+);

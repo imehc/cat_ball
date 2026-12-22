@@ -6,13 +6,13 @@ class ChatModel {
   static const String gpt4 = 'gpt-4';
 
   static List<String> get list => [
-        gpt3_5Turbo,
-        gpt4,
-        kimi1_8,
-        // TODO: 由于Gemini需要单独适配，暂不支持
-        // https://ai.google.dev/gemini-api/docs/get-started/tutorial?lang=dart&hl=zh-cn#streaming
-        // gemini1_5Flash,
-      ];
+    gpt3_5Turbo,
+    gpt4,
+    kimi1_8,
+    // TODO: 由于Gemini需要单独适配，暂不支持
+    // https://ai.google.dev/gemini-api/docs/get-started/tutorial?lang=dart&hl=zh-cn#streaming
+    // gemini1_5Flash,
+  ];
   static List<String> get gptList =>
       list.where((item) => item.startsWith("gpt")).toList();
 }

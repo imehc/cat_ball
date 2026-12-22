@@ -20,10 +20,11 @@ void main() {
     expect(r, 1);
     final s = await sessionDao.findSessionById(r);
     expect(
-        s,
-        isA<Session>()
-            .having((p0) => p0.id, 'id不正确', equals(1))
-            .having((p0) => p0.title, 'title不正确', session.title));
+      s,
+      isA<Session>()
+          .having((p0) => p0.id, 'id不正确', equals(1))
+          .having((p0) => p0.title, 'title不正确', session.title),
+    );
   });
 
   // 删除对话测试

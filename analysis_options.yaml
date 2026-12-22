@@ -15,6 +15,10 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - lib/l10n/app_localizations*.dart
+    - lib/resources/**
 include: package:flutter_lints/flutter.yaml
 
 linter:
