@@ -42,3 +42,15 @@ gen-assets:
 
 # 升级版本参考https://pub.dev/packages/pub_version_plus
 
+skills-install:
+	# 根据 skills-lock.json 拉取/还原项目级 skills 文档
+	./scripts/skills.sh install
+
+skills-update:
+	# 更新项目级 skills 文档并刷新 skills-lock.json
+	./scripts/skills.sh update
+
+skills-list:
+	# 查看当前项目已安装的 skills
+	./scripts/skills.sh list
+
