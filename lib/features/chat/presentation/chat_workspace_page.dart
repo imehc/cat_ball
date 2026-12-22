@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -9,22 +10,32 @@ import '../../../core/database/app_database.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
-import '../../../shared/widgets/gomao_toast.dart';
+import '../../assistants/application/assistant_service.dart';
+import '../../providers/application/provider_service.dart';
 import '../../settings/domain/app_settings.dart';
+import '../application/chat_controller.dart';
 import '../application/conversation_providers.dart';
+import 'composer/chat_composer.dart';
+import 'composer/conversation_settings_dialog.dart';
+import 'composer/model_picker_sheet.dart';
+import 'messages/message_list_view.dart';
 import 'sidebar/conversation_sidebar.dart';
 
 /// Gomao（戈矛）主对话工作区页面
 ///
-/// 阶段 1 承载全新自适应工作区壳层、实时 Drift 会话列表、欢迎态与交互骨架；
-/// 阶段 2/3 将在此无缝挂载多协议模型选择器、流式消息阅读流、思考折叠卡片与复合输入面板。
+/// 整合自适应壳层（桌面常驻侧边栏 + 移动端抽屉）、实时模型选择器胶囊、
+/// 流式消息阅读流（含深度思考折叠卡片、LaTeX 与代码块复制）以及多行复合输入面板。
 class ChatWorkspacePage extends HookConsumerWidget {
   const ChatWorkspacePage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
-    final activeConversationAsync = ref.watch(activeConversationProvider);
+    final activeConversation = ref.watch(activeConversationProvider).value;
+    final enabledModels = ref.watch(enabledModelsProvider).value ?? const [];
+    final draft = ref.watch(chatDraftProvider);
+    final streamingMap = ref.watch(chatControllerProvider);
+
     final drawerOpen = useState(false);
     final searchFocusNode = useFocusNode();
     final isExpanded = context.isExpandedLayout;
@@ -37,8 +48,21 @@ class ChatWorkspacePage extends HookConsumerWidget {
       return null;
     }, [isExpanded]);
 
+    // 计算当前生效的模型配置（优先会话绑定 -> 草稿选择 -> 全局默认 -> 列表首个）
+    final activeModel = _resolveCurrentModel(
+      enabledModels: enabledModels,
+      conversationModelId: activeConversation?.modelConfigId,
+      draftModelId: draft.modelConfigId,
+    );
+
+    final activeConvId = activeConversation?.id;
+    final streamingMessage = activeConvId == null
+        ? null
+        : streamingMap[activeConvId];
+
     void handleNewChat() {
       ref.read(activeConversationIdProvider.notifier).select(null);
+      ref.read(chatDraftProvider.notifier).resetForNewChat();
       if (!isExpanded) {
         drawerOpen.value = false;
       }
@@ -76,10 +100,22 @@ class ChatWorkspacePage extends HookConsumerWidget {
       searchFocusNode.requestFocus();
     }
 
+    Future<void> handlePickModel() async {
+      final picked = await showModelPickerSheet(
+        context: context,
+        ref: ref,
+        currentModelConfigId: activeModel?.id,
+        onOpenProviderSettings: () => handleOpenSettings('providers'),
+      );
+      if (picked != null) {
+        await ref.read(chatControllerProvider.notifier).selectModel(picked.id);
+      }
+    }
+
     final sidebar = ConversationSidebar(
       onNewChat: handleNewChat,
       onSelectConversation: handleSelectConversation,
-      onOpenSettings: handleOpenSettings,
+      onOpenSettings: () => handleOpenSettings(),
       searchFocusNode: searchFocusNode,
       isDesktopPane: isExpanded,
     );
@@ -97,18 +133,41 @@ class ChatWorkspacePage extends HookConsumerWidget {
         },
         onToggleSidebar: handleToggleSidebar,
         onNewChat: handleNewChat,
-        onOpenSettings: handleOpenSettings,
+        onOpenSettings: () => handleOpenSettings(),
         onFocusSearch: handleFocusSearch,
         body: _WorkspaceMainArea(
-          activeConversation: activeConversationAsync.value,
+          activeConversation: activeConversation,
+          activeModel: activeModel,
+          streamingMessage: streamingMessage,
           sidebarCollapsed: settings.sidebarCollapsed,
           isExpanded: isExpanded,
           onToggleSidebar: handleToggleSidebar,
           onNewChat: handleNewChat,
-          onOpenSettings: () => handleOpenSettings('providers'),
+          onPickModel: handlePickModel,
+          onOpenProviderSettings: () => handleOpenSettings('providers'),
         ),
       ),
     );
+  }
+
+  ModelConfigEntity? _resolveCurrentModel({
+    required List<ModelConfigEntity> enabledModels,
+    String? conversationModelId,
+    String? draftModelId,
+  }) {
+    if (enabledModels.isEmpty) return null;
+    if (conversationModelId != null) {
+      final hit = enabledModels.firstWhereOrNull(
+        (m) => m.id == conversationModelId,
+      );
+      if (hit != null) return hit;
+    }
+    if (draftModelId != null) {
+      final hit = enabledModels.firstWhereOrNull((m) => m.id == draftModelId);
+      if (hit != null) return hit;
+    }
+    return enabledModels.firstWhereOrNull((m) => m.isDefault) ??
+        enabledModels.first;
   }
 }
 
@@ -116,28 +175,40 @@ class ChatWorkspacePage extends HookConsumerWidget {
 class _WorkspaceMainArea extends ConsumerWidget {
   const _WorkspaceMainArea({
     required this.activeConversation,
+    required this.activeModel,
+    required this.streamingMessage,
     required this.sidebarCollapsed,
     required this.isExpanded,
     required this.onToggleSidebar,
     required this.onNewChat,
-    required this.onOpenSettings,
+    required this.onPickModel,
+    required this.onOpenProviderSettings,
   });
 
   final ConversationEntity? activeConversation;
+  final ModelConfigEntity? activeModel;
+  final StreamingMessageState? streamingMessage;
   final bool sidebarCollapsed;
   final bool isExpanded;
   final VoidCallback onToggleSidebar;
   final VoidCallback onNewChat;
-  final VoidCallback onOpenSettings;
+  final VoidCallback onPickModel;
+  final VoidCallback onOpenProviderSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final l10n = context.l10n;
+    final convId = activeConversation?.id;
+    final messages = convId == null
+        ? const <MessageEntity>[]
+        : (ref.watch(conversationMessagesProvider(convId)).value ??
+              const <MessageEntity>[]);
 
     final modelPill = GestureDetector(
-      onTap: onOpenSettings,
+      onTap: onPickModel,
       child: Container(
+        constraints: const BoxConstraints(maxWidth: 260),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
           color: tokens.surfaceSecondary,
@@ -147,11 +218,17 @@ class _WorkspaceMainArea extends ConsumerWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(CupertinoIcons.sparkles, size: 14, color: tokens.accent),
+            Icon(
+              activeModel != null
+                  ? CupertinoIcons.sparkles
+                  : CupertinoIcons.cube_box,
+              size: 14,
+              color: tokens.accent,
+            ),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                activeConversation?.title ?? l10n.noModelSelected,
+                activeModel?.displayName ?? l10n.noModelSelected,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -172,111 +249,133 @@ class _WorkspaceMainArea extends ConsumerWidget {
       ),
     );
 
-    final bodyContent = Column(
-      children: [
-        // 顶栏：宽屏采用桌面自定义融合标题栏，紧凑/中屏采用原生 CupertinoNavigationBar
-        if (isExpanded)
-          DesktopTitleBar(
-            reserveMacTrafficLightSpace: sidebarCollapsed,
-            leading: CupertinoButton(
-              padding: const EdgeInsets.all(6),
-              minimumSize: const Size(32, 32),
-              onPressed: onToggleSidebar,
-              child: Icon(
-                CupertinoIcons.sidebar_left,
-                size: 18,
-                color: tokens.textSecondary,
-              ),
-            ),
-            center: modelPill,
-            trailing: CupertinoButton(
-              padding: const EdgeInsets.all(6),
-              minimumSize: const Size(32, 32),
-              onPressed: onOpenSettings,
-              child: Icon(
-                CupertinoIcons.slider_horizontal_3,
-                size: 18,
-                color: tokens.textSecondary,
-              ),
-            ),
-          )
-        else
-          CupertinoNavigationBar(
-            backgroundColor: tokens.barBackground,
-            border: Border(
-              bottom: BorderSide(color: tokens.borderSubtle, width: 0.6),
-            ),
-            leading: CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(44, 44),
-              onPressed: onToggleSidebar,
-              child: Icon(
-                CupertinoIcons.sidebar_left,
-                size: 21,
-                color: tokens.textPrimary,
-              ),
-            ),
-            middle: modelPill,
-            trailing: CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(44, 44),
-              onPressed: onNewChat,
-              child: Icon(
-                CupertinoIcons.square_pencil,
-                size: 20,
-                color: tokens.textPrimary,
-              ),
-            ),
-          ),
-        // 主阅读区域（严格居中限宽 maxReadingWidth，防止大屏文字过宽）
-        Expanded(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppBreakpoints.maxReadingWidth,
-              ),
-              child: _WelcomeEmptyView(
-                activeConversation: activeConversation,
-                onOpenSettings: onOpenSettings,
-              ),
-            ),
-          ),
-        ),
-        // 底部复合输入面板骨架（支持宽屏限宽居中 & 移动端安全区适配）
-        SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppBreakpoints.maxReadingWidth,
-              ),
-              child: _PhaseOneComposerPreview(
-                activeConversation: activeConversation,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+    final showChatList =
+        convId != null && (messages.isNotEmpty || streamingMessage != null);
 
-    return Container(color: tokens.canvas, child: bodyContent);
+    return Container(
+      color: tokens.canvas,
+      child: Column(
+        children: [
+          // 顶栏：宽屏采用桌面自定义融合标题栏，紧凑/中屏采用原生 CupertinoNavigationBar
+          if (isExpanded)
+            DesktopTitleBar(
+              reserveMacTrafficLightSpace: sidebarCollapsed,
+              leading: CupertinoButton(
+                padding: const EdgeInsets.all(6),
+                minimumSize: const Size(32, 32),
+                onPressed: onToggleSidebar,
+                child: Icon(
+                  CupertinoIcons.sidebar_left,
+                  size: 18,
+                  color: tokens.textSecondary,
+                ),
+              ),
+              center: modelPill,
+              trailing: CupertinoButton(
+                padding: const EdgeInsets.all(6),
+                minimumSize: const Size(32, 32),
+                onPressed: () {
+                  showConversationSettingsDialog(
+                    context: context,
+                    conversation: activeConversation,
+                  );
+                },
+                child: Icon(
+                  CupertinoIcons.slider_horizontal_3,
+                  size: 18,
+                  color: tokens.textSecondary,
+                ),
+              ),
+            )
+          else
+            CupertinoNavigationBar(
+              backgroundColor: tokens.barBackground,
+              border: Border(
+                bottom: BorderSide(color: tokens.borderSubtle, width: 0.6),
+              ),
+              leading: CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(44, 44),
+                onPressed: onToggleSidebar,
+                child: Icon(
+                  CupertinoIcons.sidebar_left,
+                  size: 21,
+                  color: tokens.textPrimary,
+                ),
+              ),
+              middle: modelPill,
+              trailing: CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(44, 44),
+                onPressed: onNewChat,
+                child: Icon(
+                  CupertinoIcons.square_pencil,
+                  size: 20,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+
+          // 中部阅读区：有消息时展示完整流式消息列表，空态展示欢迎引导与助手卡片
+          Expanded(
+            child: showChatList
+                ? MessageListView(
+                    conversationId: convId,
+                    messages: messages,
+                    streamingMessage: streamingMessage,
+                  )
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: AppBreakpoints.maxReadingWidth,
+                      ),
+                      child: _WelcomeEmptyView(
+                        hasModel: activeModel != null,
+                        onOpenProviderSettings: onOpenProviderSettings,
+                      ),
+                    ),
+                  ),
+          ),
+
+          // 底部复合输入面板（宽屏居中限宽 + 移动端安全区适配）
+          SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppBreakpoints.maxReadingWidth,
+                ),
+                child: ChatComposer(
+                  activeConversation: activeConversation,
+                  activeModel: activeModel,
+                  isStreaming: streamingMessage != null,
+                  onOpenProviderSettings: onOpenProviderSettings,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
-/// 欢迎态与新建会话引导视图
-class _WelcomeEmptyView extends StatelessWidget {
+/// 空会话欢迎视图（未配模型时引导配置服务商；已配模型时展示快捷助手卡片）
+class _WelcomeEmptyView extends ConsumerWidget {
   const _WelcomeEmptyView({
-    required this.activeConversation,
-    required this.onOpenSettings,
+    required this.hasModel,
+    required this.onOpenProviderSettings,
   });
 
-  final ConversationEntity? activeConversation;
-  final VoidCallback onOpenSettings;
+  final bool hasModel;
+  final VoidCallback onOpenProviderSettings;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final l10n = context.l10n;
+    final assistants = ref.watch(assistantListProvider).value ?? const [];
+    final selectedAssistantId = ref.watch(chatDraftProvider).assistantId;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
@@ -306,7 +405,7 @@ class _WelcomeEmptyView extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            activeConversation?.title ?? l10n.welcomeTitle,
+            l10n.welcomeTitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: tokens.textPrimary,
@@ -329,121 +428,103 @@ class _WelcomeEmptyView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 24),
-          CupertinoButton(
-            color: tokens.accent,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            onPressed: onOpenSettings,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  CupertinoIcons.slider_horizontal_3,
-                  size: 16,
-                  color: tokens.onAccent,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  l10n.configureProviders,
-                  style: TextStyle(
+          if (!hasModel)
+            CupertinoButton(
+              color: tokens.accent,
+              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              onPressed: onOpenProviderSettings,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.slider_horizontal_3,
+                    size: 16,
                     color: tokens.onAccent,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Text(
+                    l10n.configureProviders,
+                    style: TextStyle(
+                      color: tokens.onAccent,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (assistants.isNotEmpty) ...[
+            Text(
+              l10n.quickPromptsTitle,
+              style: TextStyle(
+                color: tokens.textTertiary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final assistant in assistants.take(4))
+                  GestureDetector(
+                    onTap: () {
+                      ref
+                          .read(chatDraftProvider.notifier)
+                          .applyAssistant(assistant);
+                    },
+                    child: Container(
+                      width: 210,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: selectedAssistantId == assistant.id
+                            ? tokens.surfaceSelected
+                            : tokens.surface,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        border: Border.all(
+                          color: selectedAssistantId == assistant.id
+                              ? tokens.accent
+                              : tokens.border,
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            assistant.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (assistant.description.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              assistant.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: tokens.textSecondary,
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
-          ),
+          ],
         ],
-      ),
-    );
-  }
-}
-
-/// 阶段 1 复合输入区预览骨架
-///
-/// 允许用户创建本地会话验证 Drift 持久化与侧边栏同步，阶段 3 将接入完整流式推理与多模态附件。
-class _PhaseOneComposerPreview extends HookConsumerWidget {
-  const _PhaseOneComposerPreview({required this.activeConversation});
-
-  final ConversationEntity? activeConversation;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final controller = useTextEditingController();
-    final tokens = context.tokens;
-    final l10n = context.l10n;
-
-    Future<void> handleSubmit() async {
-      final text = controller.text.trim();
-      if (text.isEmpty) return;
-      controller.clear();
-      if (activeConversation == null) {
-        await ref
-            .read(conversationActionsProvider.notifier)
-            .createConversation(title: text);
-      }
-      if (context.mounted) {
-        GomaoToast.show(
-          context,
-          l10n.phaseOneComposerHint,
-          icon: CupertinoIcons.sparkles,
-        );
-      }
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-          border: Border.all(color: tokens.border, width: 0.9),
-          boxShadow: [
-            BoxShadow(
-              color: CupertinoColors.black.withValues(
-                alpha: context.isDark ? 0.22 : 0.05,
-              ),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: CupertinoTextField(
-                controller: controller,
-                placeholder: l10n.inputPlaceholder,
-                minLines: 1,
-                maxLines: 5,
-                decoration: null,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                style: TextStyle(color: tokens.textPrimary, fontSize: 15),
-                placeholderStyle: TextStyle(
-                  color: tokens.textTertiary,
-                  fontSize: 15,
-                ),
-                onSubmitted: (_) => handleSubmit(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            CupertinoButton(
-              padding: const EdgeInsets.all(8),
-              minimumSize: const Size(36, 36),
-              color: tokens.accent,
-              borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-              onPressed: handleSubmit,
-              child: Icon(
-                CupertinoIcons.arrow_up,
-                size: 16,
-                color: tokens.onAccent,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

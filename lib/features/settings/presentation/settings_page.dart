@@ -10,6 +10,7 @@ import '../../../app/theme/app_tokens.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
 import '../../../shared/widgets/gomao_toast.dart';
+import '../../assistants/presentation/assistants_settings_view.dart';
 import '../../providers/presentation/providers_settings_view.dart';
 import '../domain/app_settings.dart';
 
@@ -317,11 +318,7 @@ class _SettingsSectionContent extends HookConsumerWidget {
     return switch (section) {
       SettingsSection.general => const _GeneralSettingsPanel(),
       SettingsSection.providers => const ProvidersSettingsView(),
-      SettingsSection.assistants => _UpcomingSectionCard(
-        icon: CupertinoIcons.person_2,
-        title: l10n.settingsGroupAssistants,
-        description: l10n.assistantsComingSoonDesc,
-      ),
+      SettingsSection.assistants => const AssistantsSettingsView(),
       SettingsSection.tools => _UpcomingSectionCard(
         icon: CupertinoIcons.globe,
         title: l10n.settingsGroupTools,

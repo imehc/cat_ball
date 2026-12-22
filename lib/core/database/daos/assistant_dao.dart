@@ -22,6 +22,15 @@ class AssistantDao extends DatabaseAccessor<AppDatabase>
         .watch();
   }
 
+  /// 一次性查询全部助手预设（用于初始化种子检测，避免额外创建流监听）
+  Future<List<AssistantEntity>> getAllAssistants() {
+    return (select(assistants)..orderBy([
+          (t) => OrderingTerm.asc(t.sortOrder),
+          (t) => OrderingTerm.asc(t.createdAt),
+        ]))
+        .get();
+  }
+
   /// 按 ID 查询单个助手
   Future<AssistantEntity?> getAssistantById(String id) {
     return (select(

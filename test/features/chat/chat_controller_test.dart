@@ -1,0 +1,210 @@
+import 'dart:async';
+
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/storage/secure_storage.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/protocols/llm_registry.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 可编排流式事件与取消行为的测试协议适配器
+class _ScriptedAdapter extends LlmProtocolAdapter {
+  _ScriptedAdapter(this.onStream);
+
+  final Stream<LlmStreamEvent> Function(
+    LlmChatRequest request,
+    CancelToken? cancelToken,
+  )
+  onStream;
+
+  @override
+  LlmProtocolType get protocolType => LlmProtocolType.openaiChat;
+
+  @override
+  Future<List<RemoteModelInfo>> listModels({
+    required LlmProviderConfig config,
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Stream<LlmStreamEvent> streamChat({
+    required LlmProviderConfig config,
+    required LlmChatRequest request,
+    CancelToken? cancelToken,
+  }) {
+    return onStream(request, cancelToken);
+  }
+}
+
+void main() {
+  late AppDatabase db;
+  late SharedPreferences prefs;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    db = AppDatabase.inMemory();
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  Future<ProviderContainer> createContainer(_ScriptedAdapter adapter) async {
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        appDatabaseProvider.overrideWithValue(db),
+        secureKeyStorageProvider.overrideWithValue(InMemorySecureKeyStorage()),
+        llmProtocolRegistryProvider.overrideWithValue(
+          LlmProtocolRegistry(adapters: {LlmProtocolType.openaiChat: adapter}),
+        ),
+      ],
+    );
+
+    // 预置一个启用中的服务商与支持思考的模型
+    final providerService = container.read(providerServiceProvider);
+    final pid = await providerService.saveProvider(
+      name: 'MockProvider',
+      protocolType: LlmProtocolType.openaiChat,
+      baseUrl: 'https://mock.local/v1',
+      apiKey: 'sk-mock',
+    );
+    await providerService.saveModel(
+      providerId: pid,
+      modelId: 'mock-reasoner',
+      displayName: 'Mock Reasoner',
+      supportsReasoning: true,
+      isDefault: true,
+    );
+    return container;
+  }
+
+  test('sendMessage 完成流式思考与正文落库，并在首轮结束后自动更新标题', () async {
+    var callCount = 0;
+    final adapter = _ScriptedAdapter((req, _) async* {
+      callCount++;
+      if (callCount == 1) {
+        yield const ThinkingDeltaEvent('先拆解问题');
+        yield const ContentDeltaEvent('这是最终回答');
+        yield const UsageEvent(promptTokens: 10, completionTokens: 25);
+        yield const DoneEvent(finishReason: 'stop');
+      } else {
+        // 第二次调用为自动总结标题
+        yield const ContentDeltaEvent('戈矛流式测试');
+        yield const DoneEvent(finishReason: 'stop');
+      }
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    await container
+        .read(chatControllerProvider.notifier)
+        .sendMessage(text: '帮我测试流式思考与回答');
+
+    // 等待异步标题总结任务执行完成
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final activeId = container.read(activeConversationIdProvider)!;
+    final conv = await db.conversationDao.getConversationById(activeId);
+    expect(conv?.title, '戈矛流式测试');
+
+    final msgs = await db.messageDao.getMessagesByConversation(activeId);
+    expect(msgs.length, 2);
+    expect(msgs[0].role, 'user');
+    expect(msgs[1].role, 'assistant');
+    expect(msgs[1].status, 'completed');
+    expect(msgs[1].promptTokens, 10);
+    expect(msgs[1].completionTokens, 25);
+
+    final blocks = decodeMessageBlocks(msgs[1].blocksJson);
+    expect(blocks.whereType<ThinkingBlock>().single.text, '先拆解问题');
+    expect(blocks.whereType<TextBlock>().single.text, '这是最终回答');
+  });
+
+  test('stopGeneration 主动取消流式生成并保留已输出内容落库', () async {
+    final gate = Completer<void>();
+    final adapter = _ScriptedAdapter((req, cancelToken) async* {
+      yield const ThinkingDeltaEvent('部分思考');
+      yield const ContentDeltaEvent('已经输出的前半段');
+      await gate.future;
+      if (cancelToken?.isCancelled ?? false) {
+        throw const LlmException(
+          kind: LlmErrorKind.cancelled,
+          message: '已取消生成',
+        );
+      }
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    final sendFuture = container
+        .read(chatControllerProvider.notifier)
+        .sendMessage(text: '生成一段长文');
+
+    // 等待进入流式态后主动停止
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final activeId = container.read(activeConversationIdProvider)!;
+    expect(
+      container.read(chatControllerProvider.notifier).isStreaming(activeId),
+      isTrue,
+    );
+
+    container.read(chatControllerProvider.notifier).stopGeneration(activeId);
+    gate.complete();
+    await sendFuture;
+
+    final msgs = await db.messageDao.getMessagesByConversation(activeId);
+    expect(msgs.length, 2);
+    expect(msgs[1].status, 'cancelled');
+    expect(msgs[1].plainText, contains('已经输出的前半段'));
+  });
+
+  test('editAndResendUserMessage 与 regenerateMessage 正确截断旧分支并重发', () async {
+    var replyIndex = 0;
+    final adapter = _ScriptedAdapter((req, _) async* {
+      // 跳过自动标题请求
+      if (req.maxOutputTokens == 48) {
+        yield const ContentDeltaEvent('测试对话');
+        return;
+      }
+      replyIndex++;
+      yield ContentDeltaEvent('回复 #$replyIndex: ${req.messages.last.text}');
+      yield const DoneEvent(finishReason: 'stop');
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    final ctrl = container.read(chatControllerProvider.notifier);
+    await ctrl.sendMessage(text: '原始提问');
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    final activeId = container.read(activeConversationIdProvider)!;
+    var msgs = await db.messageDao.getMessagesByConversation(activeId);
+    expect(msgs[1].plainText, '回复 #1: 原始提问');
+
+    // 重新生成 AI 回复
+    await ctrl.regenerateMessage(msgs[1]);
+    msgs = await db.messageDao.getMessagesByConversation(activeId);
+    expect(msgs.length, 2);
+    expect(msgs[1].plainText, '回复 #2: 原始提问');
+
+    // 编辑用户消息并重发
+    await ctrl.editAndResendUserMessage(msgs[0], '修改后的提问');
+    msgs = await db.messageDao.getMessagesByConversation(activeId);
+    expect(msgs.length, 2);
+    expect(msgs[0].plainText, '修改后的提问');
+    expect(msgs[1].plainText, '回复 #3: 修改后的提问');
+  });
+}

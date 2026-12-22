@@ -55,8 +55,6 @@ class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
   }
 
   /// 删除指定会话中在 [afterTime] 之后（严格大于）产生的所有消息
-  ///
-  /// 用于“编辑历史用户消息并重新生成回复”场景，清理旧分支的后续消息。
   Future<int> deleteMessagesAfter({
     required String conversationId,
     required DateTime afterTime,
@@ -67,6 +65,26 @@ class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
               t.createdAt.isBiggerThanValue(afterTime),
         ))
         .go();
+  }
+
+  /// 按会话内消息顺序精确删除指定 [anchorMessageId] 之后的所有消息
+  ///
+  /// 相比纯时间戳比较，可彻底避免同一秒内连续生成的用户/AI 消息因秒级精度碰撞导致的截断漏删；
+  /// 当 [includeAnchor] 为 `true` 时同时删除锚点消息本身（常用于“重新生成当前 AI 回复”）。
+  Future<int> deleteMessagesFromAnchor({
+    required String conversationId,
+    required String anchorMessageId,
+    bool includeAnchor = false,
+  }) async {
+    final all = await getMessagesByConversation(conversationId);
+    final index = all.indexWhere((m) => m.id == anchorMessageId);
+    if (index == -1) return 0;
+
+    final startIndex = includeAnchor ? index : index + 1;
+    if (startIndex >= all.length) return 0;
+
+    final idsToDelete = all.sublist(startIndex).map((m) => m.id).toList();
+    return (delete(messages)..where((t) => t.id.isIn(idsToDelete))).go();
   }
 
   /// 清空指定会话下的全部消息（保留会话壳子）
