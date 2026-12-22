@@ -123,6 +123,40 @@ void main() {
       );
     });
 
+    test('开启模型原生联网时透传 web_search_options 并解析 url_citation 引用', () async {
+      Map<String, dynamic>? sentBody;
+      final dio = _createMockDio((options) async {
+        sentBody = options.data as Map<String, dynamic>?;
+        return _sseResponse(
+          'data: {"choices":[{"delta":{"content":"最新动态","annotations":[{"type":"url_citation","url_citation":{"title":"Flutter Docs","url":"https://docs.flutter.dev"}}]}}]}\n\n'
+          'data: [DONE]\n\n',
+        );
+      });
+
+      final adapter = OpenAiChatAdapter(dio: dio);
+      const config = LlmProviderConfig(
+        id: 'p1',
+        name: 'OpenAI',
+        protocolType: LlmProtocolType.openaiChat,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+      );
+      const webReq = LlmChatRequest(
+        modelId: 'gpt-4o-search-preview',
+        messages: [LlmMessageInput(role: 'user', text: 'Flutter 最新版本')],
+        enableWebSearch: true,
+      );
+
+      final events = await adapter
+          .streamChat(config: config, request: webReq)
+          .toList();
+      expect(sentBody?.containsKey('web_search_options'), isTrue);
+      expect(
+        events.whereType<CitationEvent>().single.url,
+        'https://docs.flutter.dev',
+      );
+    });
+
     test('HTTP 401 响应正确解包为 LlmException.unauthorized', () async {
       final dio = _createMockDio((_) async {
         return _jsonResponse({

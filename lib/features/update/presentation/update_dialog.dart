@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../app/theme/app_tokens.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../shared/extensions/context_extensions.dart';
+import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../../chat/presentation/markdown/gomao_markdown.dart';
 import '../application/app_update_service.dart';
@@ -36,29 +37,13 @@ class _AppUpdateDialog extends ConsumerWidget {
 
     final asset = info.matchedAsset;
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              border: Border.all(color: tokens.border, width: 0.9),
-              boxShadow: [
-                BoxShadow(
-                  color: CupertinoColors.black.withValues(alpha: 0.24),
-                  blurRadius: 28,
-                  offset: const Offset(0, 12),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+    return DesktopDialogShell(
+      maxWidth: 460,
+      maxHeight: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
                 Row(
                   children: [
                     Container(
@@ -287,9 +272,6 @@ class _AppUpdateDialog extends ConsumerWidget {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
+          );
   }
 }

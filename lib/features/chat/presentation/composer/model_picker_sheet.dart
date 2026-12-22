@@ -1,15 +1,15 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../shared/extensions/context_extensions.dart';
+import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../providers/application/provider_service.dart';
 
-/// 弹出自适应模型选择器（桌面端居中浮层卡片，移动端底部半屏弹层）
-///
-/// 展示全部已启用的服务商及模型，附带能力徽标（思考/视觉/联网），
-/// 支持在新建会话前或对话中途随时无缝切换模型。
+/// 弹出自适应模型选择器（桌面端居中可搜索浮层，移动端底部半屏弹层）
 Future<ModelConfigEntity?> showModelPickerSheet({
   required BuildContext context,
   required WidgetRef ref,
@@ -36,19 +36,28 @@ Future<ModelConfigEntity?> showModelPickerSheet({
   return showCupertinoDialog<ModelConfigEntity>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx) => Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 540),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: _ModelPickerBody(
-            currentModelConfigId: currentModelConfigId,
-            currentModelId: currentModelId,
-            isBottomSheet: false,
-            onOpenProviderSettings: () {
-              Navigator.of(dialogCtx).pop();
-              onOpenProviderSettings?.call();
-            },
+    builder: (dialogCtx) => CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(dialogCtx).pop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440, maxHeight: 540),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: _ModelPickerBody(
+                currentModelConfigId: currentModelConfigId,
+                currentModelId: currentModelId,
+                isBottomSheet: false,
+                onOpenProviderSettings: () {
+                  Navigator.of(dialogCtx).pop();
+                  onOpenProviderSettings?.call();
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -56,7 +65,7 @@ Future<ModelConfigEntity?> showModelPickerSheet({
   );
 }
 
-class _ModelPickerBody extends ConsumerWidget {
+class _ModelPickerBody extends HookConsumerWidget {
   const _ModelPickerBody({
     this.currentModelConfigId,
     this.currentModelId,
@@ -71,15 +80,25 @@ class _ModelPickerBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final query = useState('');
     final tokens = context.tokens;
     final l10n = context.l10n;
     final providers = ref.watch(providerListProvider).value ?? const [];
     final enabledModels = ref.watch(enabledModelsProvider).value ?? const [];
     final providerMap = {for (final p in providers) p.id: p};
 
-    // 按所属服务商分组展示模型，保持服务商原有排序
+    final filtered = query.value.trim().isEmpty
+        ? enabledModels
+        : enabledModels.where((m) {
+            final q = query.value.trim().toLowerCase();
+            final pName = providerMap[m.providerId]?.name.toLowerCase() ?? '';
+            return m.displayName.toLowerCase().contains(q) ||
+                m.modelId.toLowerCase().contains(q) ||
+                pName.contains(q);
+          }).toList();
+
     final grouped = <String, List<ModelConfigEntity>>{};
-    for (final model in enabledModels) {
+    for (final model in filtered) {
       grouped.putIfAbsent(model.providerId, () => []).add(model);
     }
 
@@ -111,46 +130,50 @@ class _ModelPickerBody extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 10, 10),
+              padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
               child: Row(
                 children: [
                   Text(
                     l10n.selectModel,
                     style: TextStyle(
                       color: tokens.textPrimary,
-                      fontSize: 16,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w700,
                       decoration: TextDecoration.none,
                     ),
                   ),
                   const Spacer(),
                   if (onOpenProviderSettings != null)
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      minimumSize: const Size(30, 30),
-                      onPressed: onOpenProviderSettings,
-                      child: Icon(
-                        CupertinoIcons.settings,
-                        size: 18,
-                        color: tokens.textSecondary,
-                      ),
+                    DesktopIconButton(
+                      icon: CupertinoIcons.settings,
+                      size: 28,
+                      iconSize: 16,
+                      onTap: onOpenProviderSettings,
                     ),
-                  CupertinoButton(
-                    padding: const EdgeInsets.all(4),
-                    minimumSize: const Size(30, 30),
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Icon(
-                      CupertinoIcons.xmark_circle_fill,
-                      size: 20,
-                      color: tokens.textTertiary,
-                    ),
+                  DesktopIconButton(
+                    icon: CupertinoIcons.xmark,
+                    size: 28,
+                    iconSize: 14.5,
+                    onTap: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
             ),
+            if (enabledModels.length > 4)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: CupertinoSearchTextField(
+                  autofocus: !isBottomSheet,
+                  placeholder: l10n.searchModelsHint,
+                  backgroundColor: tokens.surfaceSecondary,
+                  style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+                  placeholderStyle: TextStyle(
+                    color: tokens.textTertiary,
+                    fontSize: 13,
+                  ),
+                  onChanged: (v) => query.value = v,
+                ),
+              ),
             Container(height: 0.6, color: tokens.borderSubtle),
             if (enabledModels.isEmpty)
               Padding(
@@ -163,7 +186,7 @@ class _ModelPickerBody extends ConsumerWidget {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: tokens.textSecondary,
-                        fontSize: 14,
+                        fontSize: 13.5,
                         decoration: TextDecoration.none,
                         fontWeight: FontWeight.w400,
                       ),
@@ -175,14 +198,14 @@ class _ModelPickerBody extends ConsumerWidget {
                         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
-                          vertical: 10,
+                          vertical: 9,
                         ),
                         onPressed: onOpenProviderSettings,
                         child: Text(
                           l10n.configureProviders,
                           style: TextStyle(
                             color: tokens.onAccent,
-                            fontSize: 14,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -195,16 +218,16 @@ class _ModelPickerBody extends ConsumerWidget {
               Flexible(
                 child: ListView(
                   shrinkWrap: true,
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(8),
                   children: [
                     for (final entry in grouped.entries) ...[
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                         child: Text(
                           providerMap[entry.key]?.name ?? entry.key,
                           style: TextStyle(
                             color: tokens.textTertiary,
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                             decoration: TextDecoration.none,
                           ),
@@ -232,7 +255,7 @@ class _ModelPickerBody extends ConsumerWidget {
   }
 }
 
-class _ModelPickerRow extends StatelessWidget {
+class _ModelPickerRow extends HookWidget {
   const _ModelPickerRow({
     required this.model,
     required this.selected,
@@ -245,68 +268,79 @@ class _ModelPickerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hovered = useState(false);
     final tokens = context.tokens;
     final l10n = context.l10n;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected
-              ? tokens.surfaceSelected
-              : CupertinoColors.transparent,
-          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    model.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      decoration: TextDecoration.none,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => hovered.value = true,
+      onExit: (_) => hovered.value = false,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 1.5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? tokens.surfaceSelected
+                : hovered.value
+                ? tokens.surfaceHover
+                : CupertinoColors.transparent,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      model.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        decoration: TextDecoration.none,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      if (model.supportsReasoning)
-                        _MiniBadge(
-                          text: l10n.capabilityReasoning,
-                          color: tokens.accent,
-                        ),
-                      if (model.supportsVision)
-                        _MiniBadge(
-                          text: l10n.capabilityVision,
-                          color: tokens.textSecondary,
-                        ),
-                      if (model.supportsWebSearch)
-                        _MiniBadge(
-                          text: l10n.capabilityWebSearch,
-                          color: tokens.textSecondary,
-                        ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        if (model.supportsReasoning)
+                          _MiniBadge(
+                            text: l10n.capabilityReasoning,
+                            color: tokens.accent,
+                          ),
+                        if (model.supportsVision)
+                          _MiniBadge(
+                            text: l10n.capabilityVision,
+                            color: tokens.textSecondary,
+                          ),
+                        if (model.supportsWebSearch)
+                          _MiniBadge(
+                            text: l10n.capabilityWebSearch,
+                            color: tokens.textSecondary,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-            if (selected)
-              Icon(
-                CupertinoIcons.checkmark_alt,
-                size: 16,
-                color: tokens.accent,
-              ),
-          ],
+              if (selected)
+                Icon(
+                  CupertinoIcons.checkmark_alt,
+                  size: 15,
+                  color: tokens.accent,
+                ),
+            ],
+          ),
         ),
       ),
     );

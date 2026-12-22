@@ -6,6 +6,7 @@ import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/app_database.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../shared/extensions/context_extensions.dart';
+import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../application/assistant_service.dart';
 
@@ -22,6 +23,7 @@ class AssistantsSettingsView extends ConsumerWidget {
     Future<void> openEditor({AssistantEntity? existing}) {
       return showCupertinoDialog<void>(
         context: context,
+        barrierDismissible: true,
         builder: (_) => _AssistantEditorDialog(existing: existing),
       );
     }
@@ -271,23 +273,13 @@ class _AssistantEditorDialog extends HookConsumerWidget {
       if (context.mounted) Navigator.of(context).pop();
     }
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              border: Border.all(color: tokens.border, width: 0.9),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+    return DesktopDialogShell(
+      maxWidth: 460,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
                   Text(
                     isEditing ? l10n.editAssistant : l10n.addAssistant,
                     style: TextStyle(
@@ -394,14 +386,11 @@ class _AssistantEditorDialog extends HookConsumerWidget {
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ),
           ),
-        ),
-      ),
-    );
+        );
   }
 }

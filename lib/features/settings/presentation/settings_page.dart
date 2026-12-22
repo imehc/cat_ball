@@ -1,14 +1,16 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/theme/app_breakpoints.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/app_tokens.dart';
-import '../../../core/database/database_providers.dart';
 import '../../../shared/extensions/context_extensions.dart';
+import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../../assistants/presentation/assistants_settings_view.dart';
@@ -23,12 +25,22 @@ import 'data_sync_settings_view.dart';
 /// 设置中心分组枚举
 enum SettingsSection { general, providers, assistants, tools, data, about }
 
-/// 自适应设置中心页面
-///
-/// 彻底替代旧版 400×400 小弹窗，按窗口可用宽度自动切换两套原生交互形态：
-/// - **宽屏/桌面端（`>= 820px`）**：左侧分类导航栏 + 右侧限宽表单详情区；
-/// - **紧凑/移动端（`< 820px`）**：经典 iOS `CupertinoListSection.insetGrouped` 分组列表，
-///   点击分组项进入对应子页面，支持系统边缘右滑返回。
+/// 在桌面/宽屏下以居中模态窗口打开设置中心（无移动端返回箭头，支持 Esc 与点击外部关闭）
+Future<void> showDesktopSettingsDialog(
+  BuildContext context, {
+  SettingsSection initialSection = SettingsSection.general,
+}) {
+  return showCupertinoDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx) => _DesktopSettingsModal(
+      initialSection: initialSection,
+      onClose: () => Navigator.of(dialogCtx).pop(),
+    ),
+  );
+}
+
+/// 自适应设置中心页面（供移动端路由推入及直接访问 `/settings` 使用）
 class SettingsPage extends HookConsumerWidget {
   const SettingsPage({
     super.key,
@@ -48,9 +60,44 @@ class SettingsPage extends HookConsumerWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth >= 820) {
-            return _DesktopSettingsLayout(
-              selectedSection: selectedSection.value,
-              onSelectSection: (section) => selectedSection.value = section,
+            return CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () {
+                  if (context.canPop()) context.pop();
+                },
+              },
+              child: Focus(
+                autofocus: true,
+                child: Column(
+                  children: [
+                    DesktopTitleBar(
+                      reserveMacTrafficLightSpace: true,
+                      center: Text(
+                        context.l10n.settingsTitle,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      trailing: context.canPop()
+                          ? DesktopIconButton(
+                              icon: CupertinoIcons.xmark,
+                              iconSize: 15,
+                              semanticLabel: context.l10n.close,
+                              onTap: () => context.pop(),
+                            )
+                          : null,
+                    ),
+                    Expanded(
+                      child: _DesktopSettingsBody(
+                        selectedSection: selectedSection.value,
+                        onSelectSection: (s) => selectedSection.value = s,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             );
           }
           return _MobileSettingsOverview(
@@ -68,9 +115,104 @@ class SettingsPage extends HookConsumerWidget {
   }
 }
 
-/// 桌面端左右分栏设置布局
-class _DesktopSettingsLayout extends StatelessWidget {
-  const _DesktopSettingsLayout({
+/// 桌面端居中设置模态窗（类似 ChatGPT / macOS 偏好设置）
+class _DesktopSettingsModal extends HookWidget {
+  const _DesktopSettingsModal({
+    required this.initialSection,
+    required this.onClose,
+  });
+
+  final SettingsSection initialSection;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedSection = useState(initialSection);
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+    final screen = MediaQuery.sizeOf(context);
+    final modalWidth = (screen.width - 64).clamp(640.0, 880.0);
+    final modalHeight = (screen.height - 64).clamp(440.0, 660.0);
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): onClose,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Center(
+          child: Container(
+            width: modalWidth,
+            height: modalHeight,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: tokens.canvas,
+              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              border: Border.all(color: tokens.border, width: 0.9),
+              boxShadow: [
+                BoxShadow(
+                  color: CupertinoColors.black.withValues(
+                    alpha: context.isDark ? 0.5 : 0.2,
+                  ),
+                  blurRadius: 36,
+                  offset: const Offset(0, 16),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                // 顶部标题栏与右上角关闭按钮
+                Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: tokens.borderSubtle,
+                        width: 0.7,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        l10n.settingsTitle,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                      const Spacer(),
+                      DesktopIconButton(
+                        icon: CupertinoIcons.xmark,
+                        iconSize: 15,
+                        semanticLabel: l10n.close,
+                        onTap: onClose,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _DesktopSettingsBody(
+                    selectedSection: selectedSection.value,
+                    onSelectSection: (s) => selectedSection.value = s,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 桌面端左右分栏设置主体（左侧分类栏 + 右侧表单区）
+class _DesktopSettingsBody extends HookWidget {
+  const _DesktopSettingsBody({
     required this.selectedSection,
     required this.onSelectSection,
   });
@@ -80,81 +222,48 @@ class _DesktopSettingsLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final contentScrollController = useScrollController();
     final tokens = context.tokens;
-    final l10n = context.l10n;
 
-    return Column(
+    return Row(
       children: [
-        DesktopTitleBar(
-          reserveMacTrafficLightSpace: true,
-          leading: CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            minimumSize: const Size(32, 32),
-            onPressed: () => context.pop(),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(CupertinoIcons.back, size: 17, color: tokens.accent),
-                const SizedBox(width: 2),
-                Text(
-                  l10n.appName,
-                  style: TextStyle(color: tokens.accent, fontSize: 14),
-                ),
-              ],
-            ),
+        Container(
+          width: 210,
+          decoration: BoxDecoration(
+            color: tokens.sidebarBackground,
+            border: Border(right: BorderSide(color: tokens.border, width: 0.6)),
           ),
-          center: Text(
-            l10n.settingsTitle,
-            style: TextStyle(
-              color: tokens.textPrimary,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
+          child: ListView(
+            padding: const EdgeInsets.all(10),
+            children: [
+              for (final section in SettingsSection.values)
+                _DesktopNavTile(
+                  section: section,
+                  selected: section == selectedSection,
+                  onTap: () => onSelectSection(section),
+                ),
+            ],
           ),
         ),
         Expanded(
-          child: Row(
-            children: [
-              // 左侧分类导航栏
-              Container(
-                width: 230,
-                decoration: BoxDecoration(
-                  color: tokens.sidebarBackground,
-                  border: Border(
-                    right: BorderSide(color: tokens.border, width: 0.6),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppBreakpoints.maxSettingsContentWidth,
+              ),
+              child: CupertinoScrollbar(
+                controller: contentScrollController,
+                child: SingleChildScrollView(
+                  controller: contentScrollController,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
                   ),
-                ),
-                child: ListView(
-                  padding: const EdgeInsets.all(10),
-                  children: [
-                    for (final section in SettingsSection.values)
-                      _DesktopNavTile(
-                        section: section,
-                        selected: section == selectedSection,
-                        onTap: () => onSelectSection(section),
-                      ),
-                  ],
+                  child: _SettingsSectionContent(section: selectedSection),
                 ),
               ),
-              // 右侧限宽详情区
-              Expanded(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: AppBreakpoints.maxSettingsContentWidth,
-                    ),
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 28,
-                        vertical: 24,
-                      ),
-                      child: _SettingsSectionContent(section: selectedSection),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -179,14 +288,16 @@ class _DesktopNavTile extends HookWidget {
     final tokens = context.tokens;
 
     return MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => hovered.value = true,
       onExit: (_) => hovered.value = false,
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          height: 38,
+          height: 36,
           margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 11),
           decoration: BoxDecoration(
             color: selected
                 ? tokens.surfaceSelected
@@ -199,10 +310,10 @@ class _DesktopNavTile extends HookWidget {
             children: [
               Icon(
                 _sectionIcon(section),
-                size: 16,
+                size: 15.5,
                 color: selected ? tokens.accent : tokens.textSecondary,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   _sectionTitle(context, section),
@@ -212,6 +323,7 @@ class _DesktopNavTile extends HookWidget {
                     color: selected ? tokens.textPrimary : tokens.textSecondary,
                     fontSize: 13.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ),
@@ -331,7 +443,7 @@ class _SettingsSectionContent extends HookConsumerWidget {
   }
 }
 
-/// 通用与外观设置面板（主题、语言、输入行为、思考折叠偏好）
+/// 通用设置面板（外观、语言、输入与阅读偏好）
 class _GeneralSettingsPanel extends ConsumerWidget {
   const _GeneralSettingsPanel();
 
@@ -371,7 +483,7 @@ class _GeneralSettingsPanel extends ConsumerWidget {
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         _SettingsCard(
           title: l10n.languageTitle,
           child: SizedBox(
@@ -399,7 +511,7 @@ class _GeneralSettingsPanel extends ConsumerWidget {
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         _SettingsCard(
           title: l10n.inputBehaviorTitle,
           child: Column(
@@ -429,7 +541,7 @@ class _GeneralSettingsPanel extends ConsumerWidget {
   }
 }
 
-/// 关于 Gomao（戈矛）与桌面端/安卓应用内更新面板
+/// 关于与 GitHub Releases 自动更新面板（直连 GitHub，无需手动配置地址）
 class _AboutSettingsPanel extends HookConsumerWidget {
   const _AboutSettingsPanel();
 
@@ -437,11 +549,8 @@ class _AboutSettingsPanel extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final l10n = context.l10n;
-    final prefs = ref.watch(preferencesStorageProvider);
     final updateState = ref.watch(appUpdateControllerProvider);
-    final mirrorCtrl = useTextEditingController(
-      text: prefs.updateMirrorUrl ?? '',
-    );
+    final updateService = ref.watch(appUpdateServiceProvider);
 
     final versionFuture = useMemoized(() async {
       try {
@@ -454,7 +563,6 @@ class _AboutSettingsPanel extends HookConsumerWidget {
     final versionSnap = useFuture(versionFuture);
 
     Future<void> handleCheckUpdate() async {
-      await prefs.setUpdateMirrorUrl(mirrorCtrl.text);
       final info = await ref.read(appUpdateControllerProvider.notifier).check();
       if (!context.mounted) return;
       final latestState = ref.read(appUpdateControllerProvider);
@@ -476,21 +584,13 @@ class _AboutSettingsPanel extends HookConsumerWidget {
     }
 
     final isChecking = updateState.status == UpdateStatus.checking;
+    final repoSlug = '${updateService.repoOwner}/${updateService.repoName}';
 
     return _SettingsCard(
-      title: '${l10n.appName} · Gomao',
+      title: l10n.settingsGroupAbout,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            l10n.aboutDescription,
-            style: TextStyle(
-              color: tokens.textSecondary,
-              fontSize: 14,
-              height: 1.55,
-            ),
-          ),
-          const SizedBox(height: 16),
           Row(
             children: [
               Text(
@@ -499,30 +599,71 @@ class _AboutSettingsPanel extends HookConsumerWidget {
                   color: tokens.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
+                  decoration: TextDecoration.none,
                 ),
               ),
               const Spacer(),
               Text(
                 versionSnap.data ?? '2.0.0',
-                style: TextStyle(color: tokens.textSecondary, fontSize: 14),
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 13.5,
+                  decoration: TextDecoration.none,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            l10n.updateMirrorLabel,
-            style: TextStyle(
-              color: tokens.textSecondary,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-            ),
+          Container(
+            height: 0.6,
+            margin: const EdgeInsets.symmetric(vertical: 12),
+            color: tokens.borderSubtle,
           ),
-          const SizedBox(height: 6),
-          CupertinoTextField(
-            controller: mirrorCtrl,
-            placeholder: l10n.updateMirrorHint,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            onSubmitted: (v) => prefs.setUpdateMirrorUrl(v),
+          Row(
+            children: [
+              Text(
+                l10n.githubRepoLabel,
+                style: TextStyle(
+                  color: tokens.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const Spacer(),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () async {
+                    final uri = Uri.tryParse(updateService.repositoryUrl);
+                    if (uri != null) {
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
+                    }
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        repoSlug,
+                        style: TextStyle(
+                          color: tokens.accent,
+                          fontSize: 13.5,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        CupertinoIcons.arrow_up_right_square,
+                        size: 13.5,
+                        color: tokens.accent,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           SizedBox(
@@ -572,8 +713,9 @@ class _SettingsCard extends StatelessWidget {
             title,
             style: TextStyle(
               color: tokens.textPrimary,
-              fontSize: 15,
+              fontSize: 14.5,
               fontWeight: FontWeight.w600,
+              decoration: TextDecoration.none,
             ),
           ),
           const SizedBox(height: 12),
@@ -611,17 +753,20 @@ class _SwitchRow extends StatelessWidget {
                 title,
                 style: TextStyle(
                   color: tokens.textPrimary,
-                  fontSize: 14.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500,
+                  decoration: TextDecoration.none,
                 ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 2),
               Text(
                 subtitle,
                 style: TextStyle(
                   color: tokens.textSecondary,
                   fontSize: 12.5,
                   height: 1.4,
+                  decoration: TextDecoration.none,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
             ],
@@ -643,8 +788,8 @@ IconData _sectionIcon(SettingsSection section) {
     SettingsSection.general => CupertinoIcons.slider_horizontal_3,
     SettingsSection.providers => CupertinoIcons.cube_box,
     SettingsSection.assistants => CupertinoIcons.person_2,
-    SettingsSection.tools => CupertinoIcons.globe,
-    SettingsSection.data => CupertinoIcons.cloud,
+    SettingsSection.tools => CupertinoIcons.wrench,
+    SettingsSection.data => CupertinoIcons.tray_full,
     SettingsSection.about => CupertinoIcons.info_circle,
   };
 }

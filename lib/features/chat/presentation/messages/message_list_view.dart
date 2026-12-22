@@ -10,11 +10,13 @@ import '../../../../core/database/app_database.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/utils/text_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
+import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../providers/application/provider_service.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../application/chat_controller.dart';
+import '../../domain/conversation_branch.dart';
 import '../../domain/message_block.dart';
 import '../composer/model_picker_sheet.dart';
 import '../markdown/gomao_markdown.dart';
@@ -22,32 +24,80 @@ import 'thinking_card.dart';
 
 /// 现代对话消息阅读流组件
 ///
-/// 融合已落库消息列表与当前内存态流式消息，并内置：
-/// - **智能跟随滚动**：仅当视口贴近底部时自动随流滚动；用户上滑翻阅历史时立即暂停并浮现“回到底部”按钮；
-/// - **桌面/移动端差异交互**：桌面端默认开启 `SelectionArea` 自由划词 + 鼠标悬浮操作条；
-///   移动端提供单手易点操作条 + 长按 `CupertinoActionSheet` 与触觉震动反馈；
-/// - **完整消息操作**：用户消息内联编辑重发、复制、删除；AI 消息复制、重新生成、换模型重试、删除与元信息展示。
+/// 整合分支树版本切换（`< 2 / 2 >`）、右侧提问大纲快捷跳转导轨、智能滚底、
+/// 桌面端悬浮提示与操作条（右侧元信息精准右对齐）以及移动端触控交互。
 class MessageListView extends HookConsumerWidget {
   const MessageListView({
     super.key,
     required this.conversationId,
     required this.messages,
+    this.branchState = const ConversationBranchState(),
     this.streamingMessage,
   });
 
   final String conversationId;
   final List<MessageEntity> messages;
+  final ConversationBranchState branchState;
   final StreamingMessageState? streamingMessage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scrollController = useScrollController();
+    final viewportKey = useMemoized(GlobalKey.new);
+    final itemKeysRef = useRef<Map<String, GlobalKey>>({});
     final autoScrollEnabled = useState(true);
     final showScrollToBottom = useState(false);
+    final activeUserMsgId = useState<String?>(null);
     final tokens = context.tokens;
     final l10n = context.l10n;
 
-    // 监听滚动位置以判定是否位于底部阈值（<= 96px）内
+    final activePath = useMemoized(
+      () => ConversationBranchTree.resolveActivePath(
+        allMessages: messages,
+        branchState: branchState,
+        stopAfterMessageId: streamingMessage?.parentMessageId,
+      ),
+      [messages, branchState, streamingMessage?.parentMessageId],
+    );
+
+    final userNodes = useMemoized(
+      () => activePath.where((n) => n.message.role == 'user').toList(),
+      [activePath],
+    );
+
+    GlobalKey keyForMessage(String id) {
+      return itemKeysRef.value.putIfAbsent(id, GlobalKey.new);
+    }
+
+    // 根据视口位置计算当前正在阅读哪一条用户提问，用于高亮右侧大纲横线
+    void updateActiveOutlineItem() {
+      if (userNodes.isEmpty) return;
+      final vpBox =
+          viewportKey.currentContext?.findRenderObject() as RenderBox?;
+      if (vpBox == null || !vpBox.attached) return;
+      final vpTop = vpBox.localToGlobal(Offset.zero).dy;
+
+      String? bestId;
+      var bestDistance = double.infinity;
+      for (final node in userNodes) {
+        final ctx = itemKeysRef.value[node.message.id]?.currentContext;
+        if (ctx == null) continue;
+        final box = ctx.findRenderObject() as RenderBox?;
+        if (box == null || !box.attached) continue;
+        final relativeY = box.localToGlobal(Offset.zero).dy - vpTop;
+        // 优先选择位于视口顶部附近（允许略微滚过顶部）的提问
+        final distance = (relativeY - 40).abs();
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestId = node.message.id;
+        }
+      }
+      bestId ??= userNodes.last.message.id;
+      if (activeUserMsgId.value != bestId) {
+        activeUserMsgId.value = bestId;
+      }
+    }
+
     useEffect(() {
       void onScroll() {
         if (!scrollController.hasClients) return;
@@ -61,13 +111,16 @@ class MessageListView extends HookConsumerWidget {
         if (showScrollToBottom.value != shouldShow) {
           showScrollToBottom.value = shouldShow;
         }
+        updateActiveOutlineItem();
       }
 
       scrollController.addListener(onScroll);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        updateActiveOutlineItem();
+      });
       return () => scrollController.removeListener(onScroll);
-    }, [scrollController]);
+    }, [scrollController, userNodes]);
 
-    // 当消息数或流式内容推进且用户停留在底部附近时平滑跟随滚底
     final streamLengthKey =
         (streamingMessage?.thinkingText.length ?? 0) +
         (streamingMessage?.contentText.length ?? 0);
@@ -76,9 +129,10 @@ class MessageListView extends HookConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!scrollController.hasClients) return;
         scrollController.jumpTo(scrollController.position.maxScrollExtent);
+        updateActiveOutlineItem();
       });
       return null;
-    }, [messages.length, streamLengthKey, conversationId]);
+    }, [activePath.length, streamLengthKey, conversationId]);
 
     void jumpToBottom() {
       autoScrollEnabled.value = true;
@@ -91,26 +145,73 @@ class MessageListView extends HookConsumerWidget {
       );
     }
 
-    final totalCount = messages.length + (streamingMessage != null ? 1 : 0);
+    Future<void> jumpToMessage(String messageId) async {
+      autoScrollEnabled.value = false;
+      activeUserMsgId.value = messageId;
+
+      final existingCtx = itemKeysRef.value[messageId]?.currentContext;
+      if (existingCtx != null) {
+        await Scrollable.ensureVisible(
+          existingCtx,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        );
+        return;
+      }
+
+      // 目标消息尚未在当前可视窗口构建时，先按序号比例快速跳转后再精确对齐
+      if (!scrollController.hasClients || activePath.isEmpty) return;
+      final idx = activePath.indexWhere((n) => n.message.id == messageId);
+      if (idx == -1) return;
+      final ratio = idx / activePath.length.clamp(1, 999999);
+      final targetOffset = (scrollController.position.maxScrollExtent * ratio)
+          .clamp(0.0, scrollController.position.maxScrollExtent);
+      scrollController.jumpTo(targetOffset);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = itemKeysRef.value[messageId]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: 0.08,
+          );
+        }
+      });
+    }
+
+    final totalCount = activePath.length + (streamingMessage != null ? 1 : 0);
+    final showOutlineRail =
+        userNodes.isNotEmpty && MediaQuery.sizeOf(context).width >= 600;
 
     final listView = CupertinoScrollbar(
       controller: scrollController,
       child: ListView.builder(
+        key: viewportKey,
         controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          showOutlineRail ? 40 : 16,
+          24,
+        ),
         itemCount: totalCount,
         itemBuilder: (context, index) {
           Widget item;
-          if (index < messages.length) {
-            final msg = messages[index];
-            item = msg.role == 'user'
-                ? _UserMessageTile(message: msg)
-                : _AssistantMessageTile(message: msg);
+          Key? itemKey;
+          if (index < activePath.length) {
+            final node = activePath[index];
+            itemKey = keyForMessage(node.message.id);
+            item = node.message.role == 'user'
+                ? _UserMessageTile(node: node)
+                : _AssistantMessageTile(node: node);
           } else {
             item = _StreamingAssistantTile(streaming: streamingMessage!);
           }
 
           return Center(
+            key: itemKey,
             child: ConstrainedBox(
               constraints: const BoxConstraints(
                 maxWidth: AppBreakpoints.maxReadingWidth,
@@ -127,7 +228,6 @@ class MessageListView extends HookConsumerWidget {
 
     return Stack(
       children: [
-        // 桌面端外层套 SelectableRegion（纯 Cupertino 选区控制）方便鼠标自由划词复制，移动端避免与长按冲突
         if (PlatformUtils.isDesktop)
           SelectableRegion(
             selectionControls: cupertinoDesktopTextSelectionControls,
@@ -136,52 +236,72 @@ class MessageListView extends HookConsumerWidget {
         else
           listView,
 
+        // 右侧极简提问大纲导轨（默认收起为细短横线，鼠标悬浮展开全部提问并支持点击快速定位）
+        if (showOutlineRail)
+          Positioned(
+            right: 10,
+            top: 24,
+            bottom: 64,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _ConversationPromptOutline(
+                userNodes: userNodes,
+                activeMessageId:
+                    activeUserMsgId.value ?? userNodes.last.message.id,
+                onSelectMessage: jumpToMessage,
+              ),
+            ),
+          ),
+
         // 悬浮“回到底部”圆角按钮
         Positioned(
-          right: 20,
+          right: showOutlineRail ? 42 : 20,
           bottom: 14,
           child: AnimatedOpacity(
             duration: const Duration(milliseconds: 160),
             opacity: showScrollToBottom.value ? 1.0 : 0.0,
             child: IgnorePointer(
               ignoring: !showScrollToBottom.value,
-              child: GestureDetector(
-                onTap: jumpToBottom,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-                    border: Border.all(color: tokens.border, width: 0.9),
-                    boxShadow: [
-                      BoxShadow(
-                        color: CupertinoColors.black.withValues(alpha: 0.12),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        CupertinoIcons.arrow_down,
-                        size: 14,
-                        color: tokens.textPrimary,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        l10n.scrollToBottom,
-                        style: TextStyle(
-                          color: tokens.textPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: jumpToBottom,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                      border: Border.all(color: tokens.border, width: 0.9),
+                      boxShadow: [
+                        BoxShadow(
+                          color: CupertinoColors.black.withValues(alpha: 0.12),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.arrow_down,
+                          size: 14,
+                          color: tokens.textPrimary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          l10n.scrollToBottom,
+                          style: TextStyle(
+                            color: tokens.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -193,14 +313,338 @@ class MessageListView extends HookConsumerWidget {
   }
 }
 
-/// 用户消息气泡（右对齐克制圆角胶囊，支持内联编辑并截断分支重发）
-class _UserMessageTile extends HookConsumerWidget {
-  const _UserMessageTile({required this.message});
+/// 右侧用户提问快捷导航导轨（常态为极简短横线列表，悬停展开浮层卡片支持一键定位）
+class _ConversationPromptOutline extends HookWidget {
+  const _ConversationPromptOutline({
+    required this.userNodes,
+    required this.activeMessageId,
+    required this.onSelectMessage,
+  });
 
-  final MessageEntity message;
+  final List<BranchMessageNode> userNodes;
+  final String activeMessageId;
+  final ValueChanged<String> onSelectMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = useState(false);
+    final hoveredId = useState<String?>(null);
+    final outlineScrollController = useScrollController();
+    final tokens = context.tokens;
+
+    return MouseRegion(
+      onEnter: (_) => expanded.value = true,
+      onExit: (_) {
+        expanded.value = false;
+        hoveredId.value = null;
+      },
+      child: AnimatedCrossFade(
+        duration: const Duration(milliseconds: 140),
+        crossFadeState: expanded.value
+            ? CrossFadeState.showSecond
+            : CrossFadeState.showFirst,
+        firstChild: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          color: CupertinoColors.transparent,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final node in userNodes)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      width: node.message.id == activeMessageId ? 16 : 10,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: node.message.id == activeMessageId
+                            ? tokens.accent
+                            : tokens.textTertiary.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        secondChild: Container(
+          constraints: const BoxConstraints(maxWidth: 286, maxHeight: 400),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            border: Border.all(color: tokens.borderSubtle, width: 0.8),
+            boxShadow: [
+              BoxShadow(
+                color: CupertinoColors.black.withValues(
+                  alpha: context.isDark ? 0.36 : 0.1,
+                ),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: CupertinoScrollbar(
+            controller: outlineScrollController,
+            child: SingleChildScrollView(
+              controller: outlineScrollController,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final node in userNodes)
+                    _OutlinePromptRow(
+                      node: node,
+                      isActive: node.message.id == activeMessageId,
+                      isHovered: hoveredId.value == node.message.id,
+                      onHoverChanged: (h) {
+                        hoveredId.value = h ? node.message.id : null;
+                      },
+                      onTap: () => onSelectMessage(node.message.id),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OutlinePromptRow extends StatelessWidget {
+  const _OutlinePromptRow({
+    required this.node,
+    required this.isActive,
+    required this.isHovered,
+    required this.onHoverChanged,
+    required this.onTap,
+  });
+
+  final BranchMessageNode node;
+  final bool isActive;
+  final bool isHovered;
+  final ValueChanged<bool> onHoverChanged;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final preview = _extractPromptPreview(node.message);
+
+    final textColor = isActive
+        ? tokens.accent
+        : isHovered
+        ? tokens.textPrimary
+        : tokens.textSecondary;
+    final dashColor = isActive
+        ? tokens.accent
+        : isHovered
+        ? tokens.textPrimary
+        : tokens.textTertiary.withValues(alpha: 0.45);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => onHoverChanged(true),
+      onExit: (_) => onHoverChanged(false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: isHovered
+                ? tokens.surfaceHover.withValues(alpha: 0.6)
+                : CupertinoColors.transparent,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (node.hasBranches) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                  ),
+                  child: Text(
+                    '${node.siblingIndex + 1}/${node.siblingCount}',
+                    style: TextStyle(
+                      color: tokens.accent,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  preview,
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 13,
+                    fontWeight: isActive || isHovered
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: isActive ? 14 : 9,
+                height: 2.5,
+                decoration: BoxDecoration(
+                  color: dashColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _extractPromptPreview(MessageEntity msg) {
+    final clean = msg.plainText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isNotEmpty) return clean;
+    final blocks = decodeMessageBlocks(msg.blocksJson);
+    final att = blocks.whereType<AttachmentBlock>().firstOrNull;
+    if (att != null) return att.fileName;
+    return '…';
+  }
+}
+
+/// 分支版本切换条（`< 2 / 2 >`）
+class _BranchPager extends ConsumerWidget {
+  const _BranchPager({required this.node});
+
+  final BranchMessageNode node;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!node.hasBranches) return const SizedBox.shrink();
+    final tokens = context.tokens;
+
+    void switchTo(String? targetId) {
+      if (targetId == null) return;
+      ref
+          .read(chatControllerProvider.notifier)
+          .switchBranch(
+            conversationId: node.message.conversationId,
+            parentKey: node.parentKey,
+            targetMessageId: targetId,
+          );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(width: 4),
+        _PagerArrowButton(
+          icon: CupertinoIcons.chevron_left,
+          enabled: node.canGoPrevious,
+          onTap: () => switchTo(node.previousSiblingId),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            '${node.siblingIndex + 1} / ${node.siblingCount}',
+            style: TextStyle(
+              color: tokens.textSecondary,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ),
+        _PagerArrowButton(
+          icon: CupertinoIcons.chevron_right,
+          enabled: node.canGoNext,
+          onTap: () => switchTo(node.nextSiblingId),
+        ),
+      ],
+    );
+  }
+}
+
+class _PagerArrowButton extends StatefulWidget {
+  const _PagerArrowButton({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_PagerArrowButton> createState() => _PagerArrowButtonState();
+}
+
+class _PagerArrowButtonState extends State<_PagerArrowButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.enabled ? widget.onTap : null,
+        child: Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            color: _hovered && widget.enabled
+                ? tokens.surfaceHover
+                : CupertinoColors.transparent,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            widget.icon,
+            size: 12.5,
+            color: widget.enabled
+                ? tokens.textSecondary
+                : tokens.textTertiary.withValues(alpha: 0.4),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 用户消息气泡（支持无损编辑创建新分支，原问题与原回答均保留并通过 `< 2 / 2 >` 切换）
+class _UserMessageTile extends HookConsumerWidget {
+  const _UserMessageTile({required this.node});
+
+  final BranchMessageNode node;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final message = node.message;
     final hovered = useState(false);
     final editing = useState(false);
     final tokens = context.tokens;
@@ -216,7 +660,7 @@ class _UserMessageTile extends HookConsumerWidget {
         editController.selection = TextSelection.collapsed(offset: text.length);
       }
       return null;
-    }, [editing.value]);
+    }, [editing.value, message.id]);
 
     Future<void> handleSaveEdit() async {
       final next = editController.text.trim();
@@ -283,6 +727,9 @@ class _UserMessageTile extends HookConsumerWidget {
       );
     }
 
+    final showDesktopBar =
+        !editing.value && (hovered.value || node.hasBranches);
+
     return MouseRegion(
       onEnter: (_) => hovered.value = true,
       onExit: (_) => hovered.value = false,
@@ -296,7 +743,9 @@ class _UserMessageTile extends HookConsumerWidget {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 640),
                   child: GestureDetector(
-                    onLongPress: editing.value ? null : openMobileMenu,
+                    onLongPress: editing.value || !PlatformUtils.isMobile
+                        ? null
+                        : openMobileMenu,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 15,
@@ -396,34 +845,39 @@ class _UserMessageTile extends HookConsumerWidget {
               ),
             ],
           ),
-          // 桌面端悬浮显示轻量操作按钮（编辑 / 复制 / 删除）
-          if (!editing.value && PlatformUtils.isDesktop)
+          // 桌面端悬浮操作栏（复制 / 编辑 / 删除 + 分支版本切换 `< 2 / 2 >`）；移动端有分支时也展示切换条
+          if (!editing.value && (PlatformUtils.isDesktop || node.hasBranches))
             AnimatedOpacity(
               duration: const Duration(milliseconds: 120),
-              opacity: hovered.value ? 1.0 : 0.0,
+              opacity: PlatformUtils.isDesktop
+                  ? (showDesktopBar ? 1.0 : 0.0)
+                  : 1.0,
               child: Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _InlineIconAction(
-                      icon: CupertinoIcons.pencil,
-                      tooltip: l10n.edit,
-                      onTap: () => editing.value = true,
-                    ),
-                    _InlineIconAction(
-                      icon: CupertinoIcons.doc_on_doc,
-                      tooltip: l10n.copy,
-                      onTap: handleCopy,
-                    ),
-                    _InlineIconAction(
-                      icon: CupertinoIcons.trash,
-                      tooltip: l10n.delete,
-                      isDanger: true,
-                      onTap: () => ref
-                          .read(chatControllerProvider.notifier)
-                          .deleteMessage(message.id),
-                    ),
+                    if (PlatformUtils.isDesktop) ...[
+                      _InlineIconAction(
+                        icon: CupertinoIcons.doc_on_doc,
+                        tooltip: l10n.copy,
+                        onTap: handleCopy,
+                      ),
+                      _InlineIconAction(
+                        icon: CupertinoIcons.pencil,
+                        tooltip: l10n.edit,
+                        onTap: () => editing.value = true,
+                      ),
+                      _InlineIconAction(
+                        icon: CupertinoIcons.trash,
+                        tooltip: l10n.delete,
+                        isDanger: true,
+                        onTap: () => ref
+                            .read(chatControllerProvider.notifier)
+                            .deleteMessage(message.id),
+                      ),
+                    ],
+                    _BranchPager(node: node),
                   ],
                 ),
               ),
@@ -434,14 +888,15 @@ class _UserMessageTile extends HookConsumerWidget {
   }
 }
 
-/// 已落库的 AI 回复消息（左侧通栏文档流 + 思考折叠卡片 + 引用 + 操作栏 + Token/耗时元信息）
+/// 已落库的 AI 回复消息（左侧通栏文档流 + 思考折叠卡片 + 操作栏/分支切换 + 右对齐 Token/耗时）
 class _AssistantMessageTile extends HookConsumerWidget {
-  const _AssistantMessageTile({required this.message});
+  const _AssistantMessageTile({required this.node});
 
-  final MessageEntity message;
+  final BranchMessageNode node;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final message = node.message;
     final hovered = useState(false);
     final tokens = context.tokens;
     final l10n = context.l10n;
@@ -497,7 +952,6 @@ class _AssistantMessageTile extends HookConsumerWidget {
       }
     }
 
-    // 拼装弱提示元信息（Token 统计 · 耗时 · 已中止状态）
     final metaParts = <String>[
       if (message.promptTokens != null || message.completionTokens != null)
         l10n.tokensUsage(
@@ -509,7 +963,8 @@ class _AssistantMessageTile extends HookConsumerWidget {
       if (message.status == 'cancelled') l10n.generationStopped,
     ];
 
-    final showActionBar = !PlatformUtils.isDesktop || hovered.value;
+    final showActionBar =
+        !PlatformUtils.isDesktop || hovered.value || node.hasBranches;
 
     return MouseRegion(
       onEnter: (_) => hovered.value = true,
@@ -517,7 +972,6 @@ class _AssistantMessageTile extends HookConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 头部模型名称与标志
           Row(
             children: [
               Container(
@@ -537,7 +991,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  message.modelId ?? l10n.appName,
+                  message.modelId ?? l10n.assistantFallbackName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -551,7 +1005,6 @@ class _AssistantMessageTile extends HookConsumerWidget {
           ),
           const SizedBox(height: 8),
 
-          // 思考过程折叠卡片
           for (final tb in thinkingBlocks)
             ThinkingCard(
               thinkingText: tb.text,
@@ -560,14 +1013,11 @@ class _AssistantMessageTile extends HookConsumerWidget {
               durationMs: tb.durationMs ?? message.thinkingDurationMs,
             ),
 
-          // 工具调用与 MCP 返回结果可折叠卡片
           for (final tc in toolCalls)
             _ToolCallCard(call: tc, result: toolResults[tc.callId]),
 
-          // Markdown 正文（含 LaTeX 与代码块一键复制）
           if (textContent.isNotEmpty) GomaoMarkdownBody(data: textContent),
 
-          // 联网参考来源芯片列表
           if (citations.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -577,7 +1027,6 @@ class _AssistantMessageTile extends HookConsumerWidget {
             ),
           ],
 
-          // 错误提示条
           for (final err in errors) ...[
             const SizedBox(height: 8),
             Container(
@@ -615,13 +1064,13 @@ class _AssistantMessageTile extends HookConsumerWidget {
             ),
           ],
 
-          // 底部操作条 + Token/耗时弱提示
+          // 底部操作条（左：操作按钮 + 分支版本切换；右：严格右对齐的 Token/耗时统计）
           const SizedBox(height: 6),
           Row(
             children: [
               AnimatedOpacity(
                 duration: const Duration(milliseconds: 120),
-                opacity: showActionBar ? 1.0 : 0.35,
+                opacity: showActionBar ? 1.0 : 0.45,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -648,14 +1097,16 @@ class _AssistantMessageTile extends HookConsumerWidget {
                           .read(chatControllerProvider.notifier)
                           .deleteMessage(message.id),
                     ),
+                    _BranchPager(node: node),
                   ],
                 ),
               ),
-              const Spacer(),
-              if (metaParts.isNotEmpty)
-                Flexible(
+              if (metaParts.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                Expanded(
                   child: Text(
                     metaParts.join(' · '),
+                    textAlign: TextAlign.end,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -664,6 +1115,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ],
@@ -672,7 +1124,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
   }
 }
 
-/// 正在流式输出的 AI 回复气泡（实时渲染思维链计时 + 增量正文 + 光标指示）
+/// 正在流式输出的 AI 回复气泡
 class _StreamingAssistantTile extends ConsumerWidget {
   const _StreamingAssistantTile({required this.streaming});
 
@@ -787,44 +1239,50 @@ class _ToolCallCard extends HookWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => expanded.value = !expanded.value,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              child: Row(
-                children: [
-                  if (result == null)
-                    const CupertinoActivityIndicator(radius: 6)
-                  else
-                    Icon(
-                      isError
-                          ? CupertinoIcons.exclamationmark_circle_fill
-                          : CupertinoIcons.wrench_fill,
-                      size: 13.5,
-                      color: isError ? tokens.danger : tokens.accent,
-                    ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      l10n.toolCallLabel(call.toolName),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => expanded.value = !expanded.value,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  children: [
+                    if (result == null)
+                      const CupertinoActivityIndicator(radius: 6)
+                    else
+                      Icon(
+                        isError
+                            ? CupertinoIcons.exclamationmark_circle_fill
+                            : CupertinoIcons.wrench_fill,
+                        size: 13.5,
+                        color: isError ? tokens.danger : tokens.accent,
+                      ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        l10n.toolCallLabel(call.toolName),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  Icon(
-                    expanded.value
-                        ? CupertinoIcons.chevron_up
-                        : CupertinoIcons.chevron_down,
-                    size: 12,
-                    color: tokens.textTertiary,
-                  ),
-                ],
+                    Icon(
+                      expanded.value
+                          ? CupertinoIcons.chevron_up
+                          : CupertinoIcons.chevron_down,
+                      size: 12,
+                      color: tokens.textTertiary,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -874,42 +1332,45 @@ class _CitationChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return GestureDetector(
-      onTap: () async {
-        final uri = Uri.tryParse(citation.url);
-        if (uri != null) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-        }
-      },
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 260),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: tokens.surfaceSecondary,
-          borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-          border: Border.all(color: tokens.borderSubtle, width: 0.7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(CupertinoIcons.link, size: 12, color: tokens.accent),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                citation.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: tokens.textSecondary, fontSize: 12),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () async {
+          final uri = Uri.tryParse(citation.url);
+          if (uri != null) {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          }
+        },
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 260),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: tokens.surfaceSecondary,
+            borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+            border: Border.all(color: tokens.borderSubtle, width: 0.7),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(CupertinoIcons.link, size: 12, color: tokens.accent),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  citation.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: tokens.textSecondary, fontSize: 12),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _InlineIconAction extends StatelessWidget {
+class _InlineIconAction extends StatefulWidget {
   const _InlineIconAction({
     required this.icon,
     required this.tooltip,
@@ -923,18 +1384,45 @@ class _InlineIconAction extends StatelessWidget {
   final bool isDanger;
 
   @override
+  State<_InlineIconAction> createState() => _InlineIconActionState();
+}
+
+class _InlineIconActionState extends State<_InlineIconAction> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final minTap = PlatformUtils.isDesktop ? 28.0 : 36.0;
-    return CupertinoButton(
-      padding: const EdgeInsets.all(5),
-      minimumSize: Size(minTap, minTap),
-      onPressed: onTap,
-      child: Icon(
-        icon,
-        size: 14.5,
-        color: isDanger ? tokens.danger : tokens.textTertiary,
-        semanticLabel: tooltip,
+    return DesktopTooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: minTap,
+            height: minTap,
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? (widget.isDanger ? tokens.dangerSoft : tokens.surfaceHover)
+                  : CupertinoColors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              widget.icon,
+              size: 14.5,
+              color: widget.isDanger
+                  ? tokens.danger
+                  : (_hovered ? tokens.textPrimary : tokens.textTertiary),
+              semanticLabel: widget.tooltip,
+            ),
+          ),
+        ),
       ),
     );
   }

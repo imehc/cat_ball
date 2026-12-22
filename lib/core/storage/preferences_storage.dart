@@ -18,7 +18,6 @@ class PreferencesStorage {
   static const String _keyAutoCollapseThinking = 'gomao_auto_collapse_thinking';
   static const String _keyActiveConversationId = 'gomao_active_conversation_id';
   static const String _keyIgnoredUpdateVersion = 'gomao_ignored_update_version';
-  static const String _keyUpdateMirrorUrl = 'gomao_update_mirror_url';
 
   /// 读取主题模式索引（0: system, 1: light, 2: dark）
   int get themeModeIndex => _prefs.getInt(_keyThemeMode) ?? 0;
@@ -92,18 +91,6 @@ class PreferencesStorage {
       await _prefs.remove(_keyIgnoredUpdateVersion);
     } else {
       await _prefs.setString(_keyIgnoredUpdateVersion, version);
-    }
-  }
-
-  /// 读取自定义 GitHub Releases 更新镜像/代理前缀
-  String? get updateMirrorUrl => _prefs.getString(_keyUpdateMirrorUrl);
-
-  /// 保存自定义更新镜像地址
-  Future<void> setUpdateMirrorUrl(String? url) async {
-    if (url == null || url.trim().isEmpty) {
-      await _prefs.remove(_keyUpdateMirrorUrl);
-    } else {
-      await _prefs.setString(_keyUpdateMirrorUrl, url.trim());
     }
   }
 }

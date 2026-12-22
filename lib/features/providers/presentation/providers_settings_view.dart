@@ -5,18 +5,14 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/llm_exception.dart';
+import '../../../core/utils/platform_utils.dart';
 import '../../../protocols/llm_protocol.dart';
-import '../../../protocols/presets/provider_presets.dart';
 import '../../../shared/extensions/context_extensions.dart';
+import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../application/provider_service.dart';
 
 /// 服务商与模型管理主视图
-///
-/// 嵌入设置中心的「服务商与模型」分区，同时适配桌面宽屏与移动紧凑屏：
-/// - 展示已配置的服务商卡片（协议徽标、启停开关、连通性测试、拉取模型、编辑、删除）；
-/// - 卡片内可直接展开管理下属模型（筛选、启停、设为默认、能力标签、手动增删）；
-/// - 底部/空态提供主流厂商预设网格，一键带入协议类型与默认地址。
 class ProvidersSettingsView extends HookConsumerWidget {
   const ProvidersSettingsView({super.key});
 
@@ -26,10 +22,11 @@ class ProvidersSettingsView extends HookConsumerWidget {
     final tokens = context.tokens;
     final l10n = context.l10n;
 
-    Future<void> openCreateProvider({ProviderPreset? preset}) async {
+    Future<void> openCreateProvider() async {
       await showCupertinoDialog<void>(
         context: context,
-        builder: (_) => _ProviderEditorDialog(preset: preset),
+        barrierDismissible: true,
+        builder: (_) => const _ProviderEditorDialog(),
       );
     }
 
@@ -46,7 +43,6 @@ class ProvidersSettingsView extends HookConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 顶部标题与添加服务商主按钮
             Row(
               children: [
                 Expanded(
@@ -54,8 +50,9 @@ class ProvidersSettingsView extends HookConsumerWidget {
                     l10n.settingsGroupProviders,
                     style: TextStyle(
                       color: tokens.textPrimary,
-                      fontSize: 18,
+                      fontSize: 16.5,
                       fontWeight: FontWeight.w700,
+                      decoration: TextDecoration.none,
                     ),
                   ),
                 ),
@@ -63,25 +60,25 @@ class ProvidersSettingsView extends HookConsumerWidget {
                   color: tokens.accent,
                   borderRadius: BorderRadius.circular(AppTokens.radiusSm),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
+                    horizontal: 13,
+                    vertical: 7,
                   ),
-                  minimumSize: const Size(34, 34),
-                  onPressed: () => openCreateProvider(),
+                  minimumSize: const Size(32, 32),
+                  onPressed: openCreateProvider,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         CupertinoIcons.plus,
-                        size: 15,
+                        size: 14,
                         color: tokens.onAccent,
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 5),
                       Text(
                         l10n.addProvider,
                         style: TextStyle(
                           color: tokens.onAccent,
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -90,39 +87,14 @@ class ProvidersSettingsView extends HookConsumerWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-
-            // 已配置服务商卡片列表或空状态提示
+            const SizedBox(height: 14),
             if (providers.isEmpty)
-              _EmptyProvidersCard(onAddCustom: () => openCreateProvider())
+              _EmptyProvidersCard(onAddCustom: openCreateProvider)
             else
               for (final provider in providers) ...[
                 _ProviderCard(provider: provider),
                 const SizedBox(height: 12),
               ],
-
-            const SizedBox(height: 16),
-            // 快捷预设模板区，方便用户快速添加常见厂商
-            Text(
-              l10n.quickStartPresets,
-              style: TextStyle(
-                color: tokens.textSecondary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final preset in kProviderPresets)
-                  _PresetChip(
-                    preset: preset,
-                    onTap: () => openCreateProvider(preset: preset),
-                  ),
-              ],
-            ),
           ],
         );
       },
@@ -141,7 +113,7 @@ class _EmptyProvidersCard extends StatelessWidget {
     final l10n = context.l10n;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
       decoration: BoxDecoration(
         color: tokens.surface,
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -149,114 +121,37 @@ class _EmptyProvidersCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              CupertinoIcons.cube_box,
-              size: 22,
-              color: tokens.accent,
-            ),
-          ),
-          const SizedBox(height: 12),
+          Icon(CupertinoIcons.cube_box, size: 28, color: tokens.textTertiary),
+          const SizedBox(height: 10),
           Text(
             l10n.noProvidersTitle,
             style: TextStyle(
               color: tokens.textPrimary,
-              fontSize: 15.5,
+              fontSize: 15,
               fontWeight: FontWeight.w600,
+              decoration: TextDecoration.none,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(
             l10n.noProvidersSubtitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: tokens.textSecondary,
-              fontSize: 13.5,
-              height: 1.5,
+              fontSize: 13,
+              height: 1.45,
+              decoration: TextDecoration.none,
+              fontWeight: FontWeight.w400,
             ),
+          ),
+          const SizedBox(height: 16),
+          CupertinoButton.tinted(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            onPressed: onAddCustom,
+            child: Text(l10n.addProvider, style: const TextStyle(fontSize: 13.5)),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PresetChip extends HookWidget {
-  const _PresetChip({required this.preset, required this.onTap});
-
-  final ProviderPreset preset;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final hovered = useState(false);
-    final tokens = context.tokens;
-
-    return MouseRegion(
-      onEnter: (_) => hovered.value = true,
-      onExit: (_) => hovered.value = false,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: hovered.value ? tokens.surfaceHover : tokens.surface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            border: Border.all(
-              color: hovered.value ? tokens.accent : tokens.border,
-              width: 0.8,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: tokens.accentSoft,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  preset.badgeText,
-                  style: TextStyle(
-                    color: tokens.accent,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    preset.name,
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    preset.protocolType.label,
-                    style: TextStyle(color: tokens.textTertiary, fontSize: 11),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -345,6 +240,7 @@ class _ProviderCard extends HookConsumerWidget {
       if (!context.mounted) return;
       await showCupertinoDialog<void>(
         context: context,
+        barrierDismissible: true,
         builder: (_) => _ProviderEditorDialog(
           existingProvider: provider,
           existingApiKey: currentKey,
@@ -398,7 +294,6 @@ class _ProviderCard extends HookConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 服务商标题行 + 协议徽标 + 启用开关
           Row(
             children: [
               Expanded(
@@ -416,8 +311,9 @@ class _ProviderCard extends HookConsumerWidget {
                               color: provider.enabled
                                   ? tokens.textPrimary
                                   : tokens.textTertiary,
-                              fontSize: 15.5,
+                              fontSize: 15,
                               fontWeight: FontWeight.w600,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ),
@@ -437,6 +333,7 @@ class _ProviderCard extends HookConsumerWidget {
                               color: tokens.accent,
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ),
@@ -450,6 +347,8 @@ class _ProviderCard extends HookConsumerWidget {
                       style: TextStyle(
                         color: tokens.textTertiary,
                         fontSize: 12,
+                        decoration: TextDecoration.none,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                   ],
@@ -465,7 +364,6 @@ class _ProviderCard extends HookConsumerWidget {
             ],
           ),
           const SizedBox(height: 12),
-          // 快捷操作条（自动换行兼容移动端窄屏）
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -505,8 +403,6 @@ class _ProviderCard extends HookConsumerWidget {
               ),
             ],
           ),
-
-          // 可展开的模型列表管理面板
           if (expanded.value) ...[
             Container(
               height: 0.6,
@@ -531,7 +427,12 @@ class _ProviderCard extends HookConsumerWidget {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   l10n.noModelsYet,
-                  style: TextStyle(color: tokens.textSecondary, fontSize: 13),
+                  style: TextStyle(
+                    color: tokens.textSecondary,
+                    fontSize: 13,
+                    decoration: TextDecoration.none,
+                    fontWeight: FontWeight.w400,
+                  ),
                 ),
               )
             else
@@ -548,6 +449,7 @@ class _ProviderCard extends HookConsumerWidget {
                 onPressed: () {
                   showCupertinoDialog<void>(
                     context: context,
+                    barrierDismissible: true,
                     builder: (_) => _ModelEditorDialog(providerId: provider.id),
                   );
                 },
@@ -564,7 +466,7 @@ class _ProviderCard extends HookConsumerWidget {
                       l10n.addCustomModel,
                       style: TextStyle(
                         color: tokens.accent,
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -579,7 +481,7 @@ class _ProviderCard extends HookConsumerWidget {
   }
 }
 
-/// 单个模型配置行（默认星标 + 能力标签 + 启用开关 + 编辑/删除）
+/// 单个模型配置行
 class _ModelConfigRow extends ConsumerWidget {
   const _ModelConfigRow({required this.model});
 
@@ -600,16 +502,14 @@ class _ModelConfigRow extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          // 默认模型星标切换
-          CupertinoButton(
-            padding: const EdgeInsets.all(4),
-            minimumSize: const Size(28, 28),
-            onPressed: () => service.setDefaultModel(model.id),
-            child: Icon(
-              model.isDefault ? CupertinoIcons.star_fill : CupertinoIcons.star,
-              size: 16,
-              color: model.isDefault ? tokens.warning : tokens.textTertiary,
-            ),
+          DesktopIconButton(
+            icon: model.isDefault
+                ? CupertinoIcons.star_fill
+                : CupertinoIcons.star,
+            size: 28,
+            iconSize: 15,
+            color: model.isDefault ? tokens.warning : tokens.textTertiary,
+            onTap: () => service.setDefaultModel(model.id),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -626,6 +526,7 @@ class _ModelConfigRow extends ConsumerWidget {
                         : tokens.textTertiary,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.none,
                   ),
                 ),
                 if (model.displayName != model.modelId)
@@ -636,6 +537,8 @@ class _ModelConfigRow extends ConsumerWidget {
                     style: TextStyle(
                       color: tokens.textTertiary,
                       fontSize: 11.5,
+                      decoration: TextDecoration.none,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 const SizedBox(height: 4),
@@ -656,29 +559,28 @@ class _ModelConfigRow extends ConsumerWidget {
               ],
             ),
           ),
-          CupertinoButton(
-            padding: const EdgeInsets.all(4),
-            minimumSize: const Size(28, 28),
-            onPressed: () {
+          DesktopIconButton(
+            icon: CupertinoIcons.pencil,
+            size: 28,
+            iconSize: 14.5,
+            onTap: () {
               showCupertinoDialog<void>(
                 context: context,
+                barrierDismissible: true,
                 builder: (_) => _ModelEditorDialog(
                   providerId: model.providerId,
                   existing: model,
                 ),
               );
             },
-            child: Icon(
-              CupertinoIcons.pencil,
-              size: 15,
-              color: tokens.textSecondary,
-            ),
           ),
-          CupertinoButton(
-            padding: const EdgeInsets.all(4),
-            minimumSize: const Size(28, 28),
-            onPressed: () => service.deleteModel(model.id),
-            child: Icon(CupertinoIcons.trash, size: 15, color: tokens.danger),
+          DesktopIconButton(
+            icon: CupertinoIcons.trash,
+            size: 28,
+            iconSize: 14.5,
+            color: tokens.danger,
+            hoverColor: tokens.dangerSoft,
+            onTap: () => service.deleteModel(model.id),
           ),
           Transform.scale(
             scale: 0.8,
@@ -711,13 +613,18 @@ class _CapabilityTag extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(color: tokens.textSecondary, fontSize: 10.5),
+        style: TextStyle(
+          color: tokens.textSecondary,
+          fontSize: 10.5,
+          decoration: TextDecoration.none,
+          fontWeight: FontWeight.w400,
+        ),
       ),
     );
   }
 }
 
-class _ActionPill extends StatelessWidget {
+class _ActionPill extends StatefulWidget {
   const _ActionPill({
     required this.icon,
     required this.label,
@@ -735,59 +642,74 @@ class _ActionPill extends StatelessWidget {
   final bool isDestructive;
 
   @override
+  State<_ActionPill> createState() => _ActionPillState();
+}
+
+class _ActionPillState extends State<_ActionPill> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final foreground = isDestructive
+    final foreground = widget.isDestructive
         ? tokens.danger
-        : highlighted
+        : widget.highlighted
         ? tokens.accent
         : tokens.textSecondary;
-    final bg = isDestructive
+    final bg = widget.isDestructive
         ? tokens.dangerSoft
-        : highlighted
+        : widget.highlighted
         ? tokens.accentSoft
+        : _hovered
+        ? tokens.surfaceHover
         : tokens.surfaceSecondary;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (busy)
-              const CupertinoActivityIndicator(radius: 6)
-            else
-              Icon(icon, size: 13.5, color: foreground),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                color: foreground,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.busy)
+                const CupertinoActivityIndicator(radius: 6)
+              else
+                Icon(widget.icon, size: 13.5, color: foreground),
+              const SizedBox(width: 5),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  decoration: TextDecoration.none,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// 服务商新增/编辑弹窗
+/// 服务商新增/编辑弹窗（桌面端使用锚点下拉选择协议，移动端使用 ActionSheet）
 class _ProviderEditorDialog extends HookConsumerWidget {
   const _ProviderEditorDialog({
-    this.preset,
     this.existingProvider,
     this.existingApiKey,
   });
 
-  final ProviderPreset? preset;
   final ProviderEntity? existingProvider;
   final String? existingApiKey;
 
@@ -796,20 +718,18 @@ class _ProviderEditorDialog extends HookConsumerWidget {
     final isEditing = existingProvider != null;
     final tokens = context.tokens;
     final l10n = context.l10n;
+    final protocolFieldKey = useMemoized(GlobalKey.new);
 
     final initialProtocol = existingProvider != null
         ? LlmProtocolType.fromStorage(existingProvider!.protocolType)
-        : (preset?.protocolType ?? LlmProtocolType.openaiChat);
+        : LlmProtocolType.openaiChat;
 
     final protocol = useState(initialProtocol);
     final nameController = useTextEditingController(
-      text: existingProvider?.name ?? preset?.name ?? '',
+      text: existingProvider?.name ?? '',
     );
     final baseUrlController = useTextEditingController(
-      text:
-          existingProvider?.baseUrl ??
-          preset?.defaultBaseUrl ??
-          initialProtocol.defaultBaseUrl,
+      text: existingProvider?.baseUrl ?? initialProtocol.defaultBaseUrl,
     );
     final apiKeyController = useTextEditingController(
       text: existingApiKey ?? '',
@@ -825,6 +745,57 @@ class _ProviderEditorDialog extends HookConsumerWidget {
     );
     final obscureKey = useState(true);
     final saving = useState(false);
+
+    void selectProtocol(LlmProtocolType type) {
+      final prevDefault = protocol.value.defaultBaseUrl;
+      protocol.value = type;
+      if (baseUrlController.text.trim().isEmpty ||
+          baseUrlController.text.trim() == prevDefault) {
+        baseUrlController.text = type.defaultBaseUrl;
+      }
+    }
+
+    Future<void> handlePickProtocol() async {
+      if (PlatformUtils.isDesktop || !context.isCompactLayout) {
+        final picked = await showDesktopPopupMenu<LlmProtocolType>(
+          context: context,
+          anchorKey: protocolFieldKey,
+          maxWidth: 420,
+          items: [
+            for (final type in LlmProtocolType.values)
+              DesktopMenuItem<LlmProtocolType>(
+                value: type,
+                label: type.label,
+                isSelected: type == protocol.value,
+              ),
+          ],
+        );
+        if (picked != null) selectProtocol(picked);
+        return;
+      }
+
+      await showCupertinoModalPopup<void>(
+        context: context,
+        builder: (sheetCtx) => CupertinoActionSheet(
+          title: Text(l10n.protocolTypeLabel),
+          actions: [
+            for (final type in LlmProtocolType.values)
+              CupertinoActionSheetAction(
+                isDefaultAction: type == protocol.value,
+                onPressed: () {
+                  selectProtocol(type);
+                  Navigator.of(sheetCtx).pop();
+                },
+                child: Text(type.label),
+              ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            onPressed: () => Navigator.of(sheetCtx).pop(),
+            child: Text(l10n.cancel),
+          ),
+        ),
+      );
+    }
 
     Future<void> handleSave() async {
       final name = nameController.text.trim();
@@ -846,7 +817,6 @@ class _ProviderEditorDialog extends HookConsumerWidget {
               apiKey: apiKeyController.text,
               customHeaders: _parseHeadersLines(headersController.text),
               enabled: existingProvider?.enabled ?? true,
-              presetForInitialModels: isEditing ? null : preset,
             );
         if (context.mounted) {
           Navigator.of(context).pop();
@@ -856,211 +826,151 @@ class _ProviderEditorDialog extends HookConsumerWidget {
       }
     }
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              border: Border.all(color: tokens.border, width: 0.9),
-              boxShadow: [
-                BoxShadow(
-                  color: CupertinoColors.black.withValues(alpha: 0.2),
-                  blurRadius: 28,
-                  offset: const Offset(0, 12),
-                ),
-              ],
+    return DesktopDialogShell(
+      maxWidth: 460,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isEditing ? l10n.editProvider : l10n.addProvider,
+              style: TextStyle(
+                color: tokens.textPrimary,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.none,
+              ),
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isEditing ? l10n.editProvider : l10n.addProvider,
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.none,
-                    ),
+            const SizedBox(height: 16),
+            _FormFieldLabel(label: l10n.providerNameLabel),
+            CupertinoTextField(
+              controller: nameController,
+              autofocus: !isEditing,
+              placeholder: l10n.providerNameHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.protocolTypeLabel),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: handlePickProtocol,
+                child: Container(
+                  key: protocolFieldKey,
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                  const SizedBox(height: 16),
-                  _FormFieldLabel(label: l10n.providerNameLabel),
-                  CupertinoTextField(
-                    controller: nameController,
-                    placeholder: l10n.providerNameHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: tokens.border, width: 0.7),
                   ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.protocolTypeLabel),
-                  GestureDetector(
-                    onTap: () {
-                      showCupertinoModalPopup<void>(
-                        context: context,
-                        builder: (sheetCtx) => CupertinoActionSheet(
-                          title: Text(l10n.protocolTypeLabel),
-                          actions: [
-                            for (final type in LlmProtocolType.values)
-                              CupertinoActionSheetAction(
-                                isDefaultAction: type == protocol.value,
-                                onPressed: () {
-                                  final prevDefault =
-                                      protocol.value.defaultBaseUrl;
-                                  protocol.value = type;
-                                  // 若用户尚未自定义 Base URL，则同步切换为新协议默认地址
-                                  if (baseUrlController.text.trim().isEmpty ||
-                                      baseUrlController.text.trim() ==
-                                          prevDefault) {
-                                    baseUrlController.text =
-                                        type.defaultBaseUrl;
-                                  }
-                                  Navigator.of(sheetCtx).pop();
-                                },
-                                child: Text(type.label),
-                              ),
-                          ],
-                          cancelButton: CupertinoActionSheetAction(
-                            onPressed: () => Navigator.of(sheetCtx).pop(),
-                            child: Text(l10n.cancel),
-                          ),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceSecondary,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: tokens.border, width: 0.7),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              protocol.value.label,
-                              style: TextStyle(
-                                color: tokens.textPrimary,
-                                fontSize: 14,
-                                decoration: TextDecoration.none,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            CupertinoIcons.chevron_up_chevron_down,
-                            size: 14,
-                            color: tokens.textTertiary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.baseUrlLabel),
-                  CupertinoTextField(
-                    controller: baseUrlController,
-                    placeholder: l10n.baseUrlHint,
-                    keyboardType: TextInputType.url,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.apiKeyLabel),
-                  CupertinoTextField(
-                    controller: apiKeyController,
-                    obscureText: obscureKey.value,
-                    placeholder: protocol.value.requiresApiKey
-                        ? l10n.apiKeyHint
-                        : l10n.apiKeyOptionalHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    suffix: CupertinoButton(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(28, 28),
-                      onPressed: () => obscureKey.value = !obscureKey.value,
-                      child: Icon(
-                        obscureKey.value
-                            ? CupertinoIcons.eye
-                            : CupertinoIcons.eye_slash,
-                        size: 16,
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.customHeadersLabel),
-                  CupertinoTextField(
-                    controller: headersController,
-                    placeholder: l10n.customHeadersHint,
-                    minLines: 2,
-                    maxLines: 4,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  child: Row(
                     children: [
-                      CupertinoButton(
-                        onPressed: saving.value
-                            ? null
-                            : () => Navigator.of(context).pop(),
-                        child: Text(l10n.cancel),
-                      ),
-                      const SizedBox(width: 8),
-                      CupertinoButton(
-                        color: tokens.accent,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
+                      Expanded(
+                        child: Text(
+                          protocol.value.label,
+                          style: TextStyle(
+                            color: tokens.textPrimary,
+                            fontSize: 14,
+                            decoration: TextDecoration.none,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                        onPressed: saving.value ? null : handleSave,
-                        child: saving.value
-                            ? const CupertinoActivityIndicator(radius: 8)
-                            : Text(
-                                l10n.save,
-                                style: TextStyle(
-                                  color: tokens.onAccent,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                      ),
+                      Icon(
+                        CupertinoIcons.chevron_up_chevron_down,
+                        size: 14,
+                        color: tokens.textTertiary,
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.baseUrlLabel),
+            CupertinoTextField(
+              controller: baseUrlController,
+              placeholder: l10n.baseUrlHint,
+              keyboardType: TextInputType.url,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.apiKeyLabel),
+            CupertinoTextField(
+              controller: apiKeyController,
+              obscureText: obscureKey.value,
+              placeholder: protocol.value.requiresApiKey
+                  ? l10n.apiKeyHint
+                  : l10n.apiKeyOptionalHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              suffix: CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(28, 28),
+                onPressed: () => obscureKey.value = !obscureKey.value,
+                child: Icon(
+                  obscureKey.value
+                      ? CupertinoIcons.eye
+                      : CupertinoIcons.eye_slash,
+                  size: 16,
+                  color: tokens.textTertiary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.customHeadersLabel),
+            CupertinoTextField(
+              controller: headersController,
+              placeholder: l10n.customHeadersHint,
+              minLines: 2,
+              maxLines: 4,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                CupertinoButton(
+                  onPressed: saving.value
+                      ? null
+                      : () => Navigator.of(context).pop(),
+                  child: Text(l10n.cancel),
+                ),
+                const SizedBox(width: 8),
+                CupertinoButton(
+                  color: tokens.accent,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
+                  onPressed: saving.value ? null : handleSave,
+                  child: saving.value
+                      ? const CupertinoActivityIndicator(radius: 8)
+                      : Text(
+                          l10n.save,
+                          style: TextStyle(
+                            color: tokens.onAccent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 
-  /// 将 Map 格式请求头转换为多行 `Key: Value` 文本
   static String _formatHeadersLines(Map<String, String> headers) {
     return headers.entries.map((e) => '${e.key}: ${e.value}').join('\n');
   }
 
-  /// 解析多行 `Key: Value` 请求头输入
   static Map<String, String> _parseHeadersLines(String raw) {
     final result = <String, String>{};
     for (final line in raw.split('\n')) {
@@ -1076,7 +986,7 @@ class _ProviderEditorDialog extends HookConsumerWidget {
   }
 }
 
-/// 单个模型新增/编辑弹窗（支持自定义能力标签与上下文窗口）
+/// 单个模型新增/编辑弹窗
 class _ModelEditorDialog extends HookConsumerWidget {
   const _ModelEditorDialog({required this.providerId, this.existing});
 
@@ -1129,123 +1039,101 @@ class _ModelEditorDialog extends HookConsumerWidget {
       }
     }
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              border: Border.all(color: tokens.border, width: 0.9),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isEditing ? l10n.editModel : l10n.addCustomModel,
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  _FormFieldLabel(label: l10n.modelIdLabel),
-                  CupertinoTextField(
-                    controller: modelIdCtrl,
-                    placeholder: l10n.modelIdHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.modelDisplayNameLabel),
-                  CupertinoTextField(
-                    controller: displayCtrl,
-                    placeholder: l10n.modelDisplayNameHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _FormFieldLabel(label: l10n.contextWindowLabel),
-                  CupertinoTextField(
-                    controller: contextCtrl,
-                    keyboardType: TextInputType.number,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _ToggleCapabilityChip(
-                        label: l10n.capabilityReasoning,
-                        selected: supportsReasoning.value,
-                        onTap: () =>
-                            supportsReasoning.value = !supportsReasoning.value,
-                      ),
-                      _ToggleCapabilityChip(
-                        label: l10n.capabilityVision,
-                        selected: supportsVision.value,
-                        onTap: () =>
-                            supportsVision.value = !supportsVision.value,
-                      ),
-                      _ToggleCapabilityChip(
-                        label: l10n.capabilityTools,
-                        selected: supportsTools.value,
-                        onTap: () => supportsTools.value = !supportsTools.value,
-                      ),
-                      _ToggleCapabilityChip(
-                        label: l10n.capabilityWebSearch,
-                        selected: supportsWebSearch.value,
-                        onTap: () =>
-                            supportsWebSearch.value = !supportsWebSearch.value,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      CupertinoButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(l10n.cancel),
-                      ),
-                      const SizedBox(width: 8),
-                      CupertinoButton(
-                        color: tokens.accent,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                        onPressed: handleSave,
-                        child: Text(
-                          l10n.save,
-                          style: TextStyle(
-                            color: tokens.onAccent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+    return DesktopDialogShell(
+      maxWidth: 420,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isEditing ? l10n.editModel : l10n.addCustomModel,
+              style: TextStyle(
+                color: tokens.textPrimary,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.none,
               ),
             ),
-          ),
+            const SizedBox(height: 14),
+            _FormFieldLabel(label: l10n.modelIdLabel),
+            CupertinoTextField(
+              controller: modelIdCtrl,
+              autofocus: !isEditing,
+              placeholder: l10n.modelIdHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.modelDisplayNameLabel),
+            CupertinoTextField(
+              controller: displayCtrl,
+              placeholder: l10n.modelDisplayNameHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            _FormFieldLabel(label: l10n.contextWindowLabel),
+            CupertinoTextField(
+              controller: contextCtrl,
+              keyboardType: TextInputType.number,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _ToggleCapabilityChip(
+                  label: l10n.capabilityReasoning,
+                  selected: supportsReasoning.value,
+                  onTap: () =>
+                      supportsReasoning.value = !supportsReasoning.value,
+                ),
+                _ToggleCapabilityChip(
+                  label: l10n.capabilityVision,
+                  selected: supportsVision.value,
+                  onTap: () => supportsVision.value = !supportsVision.value,
+                ),
+                _ToggleCapabilityChip(
+                  label: l10n.capabilityTools,
+                  selected: supportsTools.value,
+                  onTap: () => supportsTools.value = !supportsTools.value,
+                ),
+                _ToggleCapabilityChip(
+                  label: l10n.capabilityWebSearch,
+                  selected: supportsWebSearch.value,
+                  onTap: () =>
+                      supportsWebSearch.value = !supportsWebSearch.value,
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                CupertinoButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(l10n.cancel),
+                ),
+                const SizedBox(width: 8),
+                CupertinoButton(
+                  color: tokens.accent,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
+                  onPressed: handleSave,
+                  child: Text(
+                    l10n.save,
+                    style: TextStyle(
+                      color: tokens.onAccent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1266,25 +1154,28 @@ class _ToggleCapabilityChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? tokens.accentSoft : tokens.surfaceSecondary,
-          borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-          border: Border.all(
-            color: selected ? tokens.accent : tokens.border,
-            width: 0.9,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? tokens.accentSoft : tokens.surfaceSecondary,
+            borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+            border: Border.all(
+              color: selected ? tokens.accent : tokens.border,
+              width: 0.9,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? tokens.accent : tokens.textSecondary,
-            fontSize: 13,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            decoration: TextDecoration.none,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? tokens.accent : tokens.textSecondary,
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              decoration: TextDecoration.none,
+            ),
           ),
         ),
       ),

@@ -15,14 +15,77 @@ import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
 import '../../attachments/application/file_processor.dart';
 import '../../providers/application/provider_service.dart';
+import '../../tools/application/builtin_agent_tools.dart';
 import '../../tools/application/mcp_client.dart';
-import '../../tools/application/web_search_service.dart';
 import '../../tools/domain/tool_configs.dart';
+import '../domain/conversation_branch.dart';
 import '../domain/conversation_parameters.dart';
 import '../domain/message_block.dart';
+import '../domain/workspace.dart';
 import 'conversation_providers.dart';
 
 const _uuid = Uuid();
+
+/// 工具执行前权限审批回调签名（返回 `true` 允许执行，`false` 拒绝）
+typedef ToolApprovalHandler =
+    Future<bool> Function({
+      required String toolName,
+      required String argumentsJson,
+    });
+
+/// 可由 UI 壳层注册的工具权限审批处理器（默认 `null` 表示无头测试环境自动放行）
+class ToolApprovalHandlerNotifier extends Notifier<ToolApprovalHandler?> {
+  @override
+  ToolApprovalHandler? build() => null;
+
+  void setHandler(ToolApprovalHandler? handler) {
+    if (!ref.mounted) return;
+    state = handler;
+  }
+}
+
+final toolApprovalHandlerProvider =
+    NotifierProvider<ToolApprovalHandlerNotifier, ToolApprovalHandler?>(
+      ToolApprovalHandlerNotifier.new,
+    );
+
+/// 估算当前会话激活分支的上下文 Token 占用（自动计入历史压缩摘要）
+int estimateConversationContextTokens({
+  required List<MessageEntity> allMessages,
+  required ConversationParameters parameters,
+  String? systemPrompt,
+}) {
+  var total = 0;
+  if (systemPrompt != null && systemPrompt.trim().isNotEmpty) {
+    total += TextUtils.estimateTokens(systemPrompt);
+  }
+  final activeNodes = ConversationBranchTree.resolveActivePath(
+    allMessages: allMessages,
+    branchState: parameters.branchState,
+  );
+  final activeMessages = activeNodes.map((n) => n.message).toList();
+
+  var startIdx = 0;
+  final summary = parameters.compressedContextSummary?.trim();
+  final upToId = parameters.compressedUpToMessageId;
+  if (summary != null &&
+      summary.isNotEmpty &&
+      upToId != null &&
+      upToId.isNotEmpty) {
+    final hitIdx = activeMessages.indexWhere((m) => m.id == upToId);
+    if (hitIdx != -1) {
+      total += TextUtils.estimateTokens(summary);
+      startIdx = hitIdx + 1;
+    }
+  }
+
+  for (var i = startIdx; i < activeMessages.length; i++) {
+    final msg = activeMessages[i];
+    if (msg.status == 'error') continue;
+    total += TextUtils.estimateTokens(msg.plainText) + 12;
+  }
+  return total;
+}
 
 /// 按会话 ID 实时监听已落库的消息列表
 final conversationMessagesProvider =
@@ -41,6 +104,7 @@ class StreamingMessageState {
     required this.modelId,
     required this.providerId,
     required this.startedAt,
+    this.parentMessageId,
     this.thinkingText = '',
     this.thinkingSignature,
     this.contentText = '',
@@ -58,6 +122,7 @@ class StreamingMessageState {
   final String modelId;
   final String providerId;
   final DateTime startedAt;
+  final String? parentMessageId;
   final String thinkingText;
   final String? thinkingSignature;
   final String contentText;
@@ -114,6 +179,7 @@ class StreamingMessageState {
       modelId: modelId,
       providerId: providerId,
       startedAt: startedAt,
+      parentMessageId: parentMessageId,
       thinkingText: thinkingText ?? this.thinkingText,
       thinkingSignature: thinkingSignature ?? this.thinkingSignature,
       contentText: contentText ?? this.contentText,
@@ -374,6 +440,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     if (conversation == null) {
       isFirstRound = true;
       final draft = ref.read(chatDraftProvider);
+      final activeWorkspaceId = ref.read(activeWorkspaceIdProvider);
       final newId = _uuid.v4();
       final now = DateTime.now();
       await db.conversationDao.upsertConversation(
@@ -387,6 +454,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           assistantId: Value(draft.assistantId),
           systemPromptOverride: Value(draft.systemPromptOverride),
           parametersJson: Value(draft.parameters.toJsonString()),
+          folderName: Value(activeWorkspaceId),
           createdAt: Value(now),
           updatedAt: Value(now),
         ),
@@ -408,7 +476,24 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       }
     }
 
-    // 1. 落盘附件到应用沙盒并写入用户消息与附件索引表
+    // 1. 落盘附件到应用沙盒并写入用户消息与附件索引表，同时挂载到当前激活分支末尾
+    final existingBeforeSend = await db.messageDao.getMessagesByConversation(
+      conversation!.id,
+    );
+    var convParams = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    var branchState = convParams.branchState.materializeLinearParents(
+      existingBeforeSend,
+    );
+    final activePathBefore = ConversationBranchTree.resolveActivePath(
+      allMessages: existingBeforeSend,
+      branchState: branchState,
+    );
+    final userParentId = activePathBefore.isEmpty
+        ? null
+        : activePathBefore.last.message.id;
+
     final userMessageId = _uuid.v4();
     final attachmentBlocks = <AttachmentBlock>[];
     final attachmentCompanions = <AttachmentsCompanion>[];
@@ -447,7 +532,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     await db.messageDao.upsertMessage(
       MessagesCompanion.insert(
         id: userMessageId,
-        conversationId: conversation!.id,
+        conversationId: conversation.id,
         role: 'user',
         blocksJson: Value(encodeMessageBlocks(userBlocks)),
         plainText: Value(extractPlainTextFromBlocks(userBlocks)),
@@ -459,10 +544,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       await db.attachmentDao.upsertAttachments(attachmentCompanions);
     }
 
-    // 2. 启动流式推理
+    branchState = branchState.attachMessage(
+      messageId: userMessageId,
+      parentId: userParentId,
+    );
+    conversation = await _saveBranchState(conversation, branchState);
+
+    // 2. 启动流式推理（回复挂载在该用户消息节点下）
     final succeeded = await _runStreamingInference(
       conversation: conversation,
       model: model,
+      parentMessageId: userMessageId,
     );
 
     // 3. 首轮对话成功结束后异步生成精简标题（静默执行，失败不影响主流程）
@@ -471,7 +563,31 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     }
   }
 
-  /// 重新生成指定的 AI 回复（可选传入 [overrideModel] 实现“换模型重试”）
+  /// 切换指定分叉点到目标兄弟分支（保留全部历史版本，支持 `< 1 / 2 >` 自由来回切换）
+  Future<void> switchBranch({
+    required String conversationId,
+    required String parentKey,
+    required String targetMessageId,
+  }) async {
+    if (isStreaming(conversationId)) return;
+    final db = ref.read(appDatabaseProvider);
+    final conversation = await db.conversationDao.getConversationById(
+      conversationId,
+    );
+    if (conversation == null) return;
+    final allMessages = await db.messageDao.getMessagesByConversation(
+      conversationId,
+    );
+    final params = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    final nextBranch = params.branchState
+        .materializeLinearParents(allMessages)
+        .selectBranch(parentKey: parentKey, targetMessageId: targetMessageId);
+    await _saveBranchState(conversation, nextBranch);
+  }
+
+  /// 重新生成指定的 AI 回复（保留旧版本作为兄弟分支，支持 `< 1 / 2 >` 切换及“换模型重试”）
   Future<void> regenerateMessage(
     MessageEntity assistantMessage, {
     ModelConfigEntity? overrideModel,
@@ -480,7 +596,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     if (isStreaming(conversationId)) return;
 
     final db = ref.read(appDatabaseProvider);
-    final conversation = await db.conversationDao.getConversationById(
+    var conversation = await db.conversationDao.getConversationById(
       conversationId,
     );
     if (conversation == null) return;
@@ -494,21 +610,38 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       );
     }
 
-    // 清理该条 AI 消息及其后续所有分支消息
-    await db.messageDao.deleteMessagesFromAnchor(
-      conversationId: conversationId,
-      anchorMessageId: assistantMessage.id,
-      includeAnchor: true,
+    // 固化已有分支树并找到该 AI 回复的父节点（不删除旧回复）
+    final allMessages = await db.messageDao.getMessagesByConversation(
+      conversationId,
     );
+    final params = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    final materialized = params.branchState.materializeLinearParents(
+      allMessages,
+    );
+    final parentId = ConversationBranchTree.resolveParentId(
+      allMessages: allMessages,
+      branchState: materialized,
+      messageId: assistantMessage.id,
+    );
+    conversation = await _saveBranchState(conversation, materialized);
 
     if (overrideModel != null && conversation.modelConfigId != model.id) {
       await db.conversationDao.updateModelConfig(conversationId, model.id);
+      conversation =
+          await db.conversationDao.getConversationById(conversationId) ??
+          conversation;
     }
 
-    await _runStreamingInference(conversation: conversation, model: model);
+    await _runStreamingInference(
+      conversation: conversation,
+      model: model,
+      parentMessageId: parentId,
+    );
   }
 
-  /// 编辑某条历史用户消息，截断其后的旧分支并重新触发回复
+  /// 编辑某条历史用户消息并重发（完整保留原消息及其历史回答分支，创建新兄弟版本 `< 2 / 2 >`）
   Future<void> editAndResendUserMessage(
     MessageEntity userMessage,
     String newText,
@@ -520,7 +653,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     if (isStreaming(conversationId)) return;
 
     final db = ref.read(appDatabaseProvider);
-    final conversation = await db.conversationDao.getConversationById(
+    var conversation = await db.conversationDao.getConversationById(
       conversationId,
     );
     if (conversation == null) return;
@@ -533,51 +666,255 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       );
     }
 
-    // 保留原消息中的附件块，仅替换文本块内容
-    final existingBlocks = decodeMessageBlocks(userMessage.blocksJson);
-    final preservedAttachments = existingBlocks
-        .whereType<AttachmentBlock>()
-        .toList();
-    final updatedBlocks = <MessageBlock>[
-      ...preservedAttachments,
+    final allMessages = await db.messageDao.getMessagesByConversation(
+      conversationId,
+    );
+    final params = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    var branchState = params.branchState.materializeLinearParents(allMessages);
+    final originalParentId = ConversationBranchTree.resolveParentId(
+      allMessages: allMessages,
+      branchState: branchState,
+      messageId: userMessage.id,
+    );
+
+    // 创建全新用户消息兄弟节点，并复用原消息的附件元数据
+    final newUserMessageId = _uuid.v4();
+    final oldAttachments = await db.attachmentDao.getAttachmentsByMessage(
+      userMessage.id,
+    );
+    final clonedAttachmentBlocks = <AttachmentBlock>[];
+    final clonedAttachmentCompanions = <AttachmentsCompanion>[];
+    for (final att in oldAttachments) {
+      final clonedAttId = _uuid.v4();
+      clonedAttachmentBlocks.add(
+        AttachmentBlock(
+          attachmentId: clonedAttId,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+        ),
+      );
+      clonedAttachmentCompanions.add(
+        AttachmentsCompanion.insert(
+          id: clonedAttId,
+          messageId: newUserMessageId,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          relativePath: att.relativePath,
+          extractedText: Value(att.extractedText),
+          width: Value(att.width),
+          height: Value(att.height),
+        ),
+      );
+    }
+
+    final newBlocks = <MessageBlock>[
+      ...clonedAttachmentBlocks,
       TextBlock(text: trimmed),
     ];
-
     await db.messageDao.upsertMessage(
-      userMessage
-          .toCompanion(true)
-          .copyWith(
-            blocksJson: Value(encodeMessageBlocks(updatedBlocks)),
-            plainText: Value(extractPlainTextFromBlocks(updatedBlocks)),
-          ),
+      MessagesCompanion.insert(
+        id: newUserMessageId,
+        conversationId: conversationId,
+        role: 'user',
+        blocksJson: Value(encodeMessageBlocks(newBlocks)),
+        plainText: Value(extractPlainTextFromBlocks(newBlocks)),
+        status: const Value('completed'),
+        createdAt: Value(DateTime.now()),
+      ),
     );
-    // 截断该用户消息之后的旧回答与追问（按序删除，免疫秒级时间戳碰撞）
-    await db.messageDao.deleteMessagesFromAnchor(
-      conversationId: conversationId,
-      anchorMessageId: userMessage.id,
-      includeAnchor: false,
-    );
+    if (clonedAttachmentCompanions.isNotEmpty) {
+      await db.attachmentDao.upsertAttachments(clonedAttachmentCompanions);
+    }
 
-    await _runStreamingInference(conversation: conversation, model: model);
+    // 将新编辑的用户消息挂在同一父节点下并切换为激活分支（原用户消息与原 AI 回答完整保留）
+    branchState = branchState.attachMessage(
+      messageId: newUserMessageId,
+      parentId: originalParentId,
+    );
+    conversation = await _saveBranchState(conversation, branchState);
+
+    await _runStreamingInference(
+      conversation: conversation,
+      model: model,
+      parentMessageId: newUserMessageId,
+    );
   }
 
-  /// 删除单条消息并同步清理其关联的沙盒附件文件
+  /// 删除单条消息并同步清理其关联的沙盒附件文件与分支树节点
   Future<void> deleteMessage(String messageId) async {
     final db = ref.read(appDatabaseProvider);
     final storage = ref.read(attachmentStorageProvider);
+    final existing = await db.messageDao.getMessageById(messageId);
     final attachments = await db.attachmentDao.getAttachmentsByMessage(
       messageId,
     );
     await db.messageDao.deleteMessage(messageId);
+
+    // 仅清理不再被任何兄弟分支引用的沙盒附件文件
+    final stillReferenced = await db.attachmentDao
+        .getAllReferencedRelativePaths();
     for (final item in attachments) {
-      await storage.deleteByRelativePath(item.relativePath);
+      if (!stillReferenced.contains(item.relativePath)) {
+        await storage.deleteByRelativePath(item.relativePath);
+      }
+    }
+
+    if (existing != null) {
+      final conv = await db.conversationDao.getConversationById(
+        existing.conversationId,
+      );
+      if (conv != null) {
+        final params = ConversationParameters.fromJsonString(
+          conv.parametersJson,
+        );
+        if (!params.branchState.isEmpty) {
+          await _saveBranchState(
+            conv,
+            params.branchState.removeMessage(messageId),
+          );
+        }
+      }
     }
   }
 
-  /// 核心流式推理管线（内存节流更新 + 完成/取消/异常统一落库）
+  /// 将最新分支树状态持久化到会话 `parametersJson`
+  Future<ConversationEntity> _saveBranchState(
+    ConversationEntity conversation,
+    ConversationBranchState branchState,
+  ) async {
+    final db = ref.read(appDatabaseProvider);
+    final latest =
+        await db.conversationDao.getConversationById(conversation.id) ??
+        conversation;
+    final params = ConversationParameters.fromJsonString(
+      latest.parametersJson,
+    ).copyWith(branchState: branchState);
+    await db.conversationDao.upsertConversation(
+      latest
+          .toCompanion(true)
+          .copyWith(
+            parametersJson: Value(params.toJsonString()),
+            updatedAt: Value(DateTime.now()),
+          ),
+    );
+    return await db.conversationDao.getConversationById(conversation.id) ??
+        latest;
+  }
+
+  /// 将当前会话较早的对话轮次压缩为紧凑摘要（保留最近 4 条原始消息，不删除历史记录）
+  ///
+  /// 返回 `true` 表示已成功生成并写入压缩摘要；若消息过短无需压缩则返回 `false`。
+  Future<bool> compactConversationContext(String conversationId) async {
+    final db = ref.read(appDatabaseProvider);
+    final conversation = await db.conversationDao.getConversationById(
+      conversationId,
+    );
+    if (conversation == null) return false;
+
+    final model = await resolveActiveModel(conversation: conversation);
+    if (model == null) return false;
+    final provider = await db.providerDao.getProviderById(model.providerId);
+    if (provider == null) return false;
+
+    final allMessages = await db.messageDao.getMessagesByConversation(
+      conversationId,
+    );
+    final params = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    final activeMessages = ConversationBranchTree.resolveActivePath(
+      allMessages: allMessages,
+      branchState: params.branchState,
+    )
+        .map((n) => n.message)
+        .where((m) => m.status != 'error' && m.role != 'system')
+        .toList();
+
+    const keepRecentCount = 4;
+    if (activeMessages.length <= keepRecentCount) return false;
+
+    final toCompact = activeMessages.sublist(
+      0,
+      activeMessages.length - keepRecentCount,
+    );
+    final lastCompactedId = toCompact.last.id;
+
+    // 拼接已有摘要与待压缩的历史对话
+    final prevSummary = params.compressedContextSummary?.trim();
+    var startIdx = 0;
+    if (params.compressedUpToMessageId != null) {
+      final hit = toCompact.indexWhere(
+        (m) => m.id == params.compressedUpToMessageId,
+      );
+      if (hit != -1) startIdx = hit + 1;
+    }
+    if (startIdx >= toCompact.length) return false;
+
+    final transcript = StringBuffer();
+    if (prevSummary != null && prevSummary.isNotEmpty) {
+      transcript.writeln('已有历史摘要：\n$prevSummary\n');
+    }
+    transcript.writeln('需要继续压缩的对话片段：');
+    for (var i = startIdx; i < toCompact.length; i++) {
+      final m = toCompact[i];
+      final roleLabel = m.role == 'user' ? 'User' : 'Assistant';
+      transcript.writeln('$roleLabel: ${TextUtils.truncate(m.plainText, 1200)}');
+    }
+
+    final runtimeConfig = await ref
+        .read(providerServiceProvider)
+        .buildRuntimeConfig(provider);
+    final summaryRequest = LlmChatRequest(
+      modelId: model.modelId,
+      systemPrompt:
+          '请将以下对话历史压缩为结构化、信息高密度的中文上下文摘要，务必保留：用户目标、关键事实与结论、文件路径/代码符号、约束条件及未完成事项。不要寒暄，直接输出摘要。',
+      messages: [LlmMessageInput(role: 'user', text: transcript.toString())],
+      maxOutputTokens: 1024,
+      thinkingEffort: ThinkingEffort.off,
+    );
+
+    final buf = StringBuffer();
+    await for (final event
+        in ref
+            .read(llmProtocolRegistryProvider)
+            .streamChat(config: runtimeConfig, request: summaryRequest)) {
+      if (event is ContentDeltaEvent) {
+        buf.write(event.delta);
+      }
+    }
+
+    final summaryText = buf.toString().trim();
+    if (summaryText.isEmpty) return false;
+
+    final latestConv =
+        await db.conversationDao.getConversationById(conversationId) ??
+        conversation;
+    final latestParams = ConversationParameters.fromJsonString(
+      latestConv.parametersJson,
+    ).copyWith(
+      compressedContextSummary: summaryText,
+      compressedUpToMessageId: lastCompactedId,
+    );
+    await db.conversationDao.upsertConversation(
+      latestConv
+          .toCompanion(true)
+          .copyWith(
+            parametersJson: Value(latestParams.toJsonString()),
+            updatedAt: Value(DateTime.now()),
+          ),
+    );
+    return true;
+  }
+
+  /// 核心流式推理管线（支持自动压缩上下文、响应模式、显式 Skill 与权限审批）
   Future<bool> _runStreamingInference({
     required ConversationEntity conversation,
     required ModelConfigEntity model,
+    String? parentMessageId,
   }) async {
     final db = ref.read(appDatabaseProvider);
     final provider = await db.providerDao.getProviderById(model.providerId);
@@ -591,18 +928,75 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final runtimeConfig = await ref
         .read(providerServiceProvider)
         .buildRuntimeConfig(provider);
-    final params = ConversationParameters.fromJsonString(
+    var params = ConversationParameters.fromJsonString(
       conversation.parametersJson,
     );
     final systemPrompt = await _resolveSystemPrompt(conversation);
 
-    // 组装多轮历史消息（自动过滤错误占位消息，并按 contextMessageLimit 裁剪）
+    // 仅沿当前分支祖先路径组装上下文（不混入其他兄弟分支的历史消息）
     final rawMessages = await db.messageDao.getMessagesByConversation(
       conversation.id,
     );
-    var validHistory = rawMessages
+    final effectiveContextLimit = params.effectiveContextLimit(
+      model.contextWindow,
+    );
+
+    // 若开启自动压缩且估算上下文用量达到上限 80%，先静默压缩早期对话
+    if (params.autoCompactContext) {
+      final estimated = estimateConversationContextTokens(
+        allMessages: rawMessages,
+        parameters: params,
+        systemPrompt: systemPrompt,
+      );
+      if (estimated >= (effectiveContextLimit * 0.80).round()) {
+        try {
+          final compacted = await compactConversationContext(conversation.id);
+          if (compacted) {
+            final refreshed = await db.conversationDao.getConversationById(
+              conversation.id,
+            );
+            if (refreshed != null) {
+              params = ConversationParameters.fromJsonString(
+                refreshed.parametersJson,
+              );
+            }
+          }
+        } catch (err) {
+          AppLogger.debug('自动压缩上下文失败，将直接继续对话: $err');
+        }
+      }
+    }
+
+    final branchHistory = parentMessageId != null
+        ? ConversationBranchTree.resolvePathToMessage(
+            allMessages: rawMessages,
+            branchState: params.branchState,
+            targetMessageId: parentMessageId,
+          )
+        : ConversationBranchTree.resolveActivePath(
+            allMessages: rawMessages,
+            branchState: params.branchState,
+          ).map((n) => n.message).toList();
+
+    var validHistory = branchHistory
         .where((m) => m.status != 'error' && m.role != 'system')
         .toList();
+
+    // 若存在已压缩的历史上下文摘要，则仅携带摘要之后的增量消息
+    String? compressedSummaryBlock;
+    final summaryText = params.compressedContextSummary?.trim();
+    final upToId = params.compressedUpToMessageId;
+    if (summaryText != null &&
+        summaryText.isNotEmpty &&
+        upToId != null &&
+        upToId.isNotEmpty) {
+      final hitIdx = validHistory.indexWhere((m) => m.id == upToId);
+      if (hitIdx != -1 && hitIdx + 1 < validHistory.length) {
+        compressedSummaryBlock = '[历史对话压缩摘要]\n$summaryText';
+        validHistory = validHistory.sublist(hitIdx + 1);
+      }
+    }
+
     final limit = params.contextMessageLimit;
     if (limit != null && limit > 0 && validHistory.length > limit) {
       validHistory = validHistory.sublist(validHistory.length - limit);
@@ -629,6 +1023,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       modelId: model.modelId,
       providerId: provider.id,
       startedAt: startedAt,
+      parentMessageId: parentMessageId,
     );
     _setStreamingState(conversation.id, draft, immediate: true);
 
@@ -644,76 +1039,87 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     ErrorBlock? errorBlock;
 
     try {
-      // 1. 联网搜索准备：若启用外置搜索源（Tavily / SearXNG），先检索并注入参考资料与引用来源
-      final searchConfig = ref.read(webSearchConfigProvider);
-      var effectiveSystemPrompt = systemPrompt;
-      var enableNativeSearch = false;
+      // 1. 组装系统提示词：原系统提示词 + 压缩历史摘要 + 响应模式指令 + 已选技能正文 + 可用技能目录
+      final allSkills = ref.read(skillsProvider);
+      final selectedSkills = allSkills
+          .where((s) => s.enabled && params.activeSkillIds.contains(s.id))
+          .toList();
+      final otherSkills = allSkills
+          .where((s) => s.enabled && !params.activeSkillIds.contains(s.id))
+          .toList();
 
-      if (params.enableWebSearch) {
-        if (searchConfig.providerType == WebSearchProviderType.nativeOnly) {
-          enableNativeSearch = model.supportsWebSearch;
+      final promptSections = <String>[
+        if (systemPrompt != null && systemPrompt.trim().isNotEmpty)
+          systemPrompt.trim(),
+        ?compressedSummaryBlock,
+        if (params.responseMode == ChatResponseMode.answerOnly)
+          '当前处于【仅回答模式】：请直接基于已有信息清晰作答，不要调用任何外部工具或执行操作。',
+        if (params.responseMode == ChatResponseMode.plan)
+          '当前处于【计划模式】：请先分析需求、梳理关键约束并输出清晰的分步实施计划，不要执行修改、写入或创建类工具操作。',
+        for (final skill in selectedSkills)
+          '### 已启用技能：${skill.name}\n${skill.instructions}',
+      ];
+      if (params.responseMode != ChatResponseMode.answerOnly) {
+        final skillsPrompt = BuiltinAgentToolsService.buildSkillsPromptSection(
+          otherSkills,
+        );
+        if (skillsPrompt != null && skillsPrompt.isNotEmpty) {
+          promptSections.add(skillsPrompt);
+        }
+      }
+      final effectiveSystemPrompt = promptSections.isEmpty
+          ? null
+          : promptSections.join('\n\n');
+
+      final enableNativeSearch =
+          params.enableWebSearch &&
+          model.supportsWebSearch &&
+          params.responseMode != ChatResponseMode.answerOnly;
+
+      // 2. 组装可用工具列表（仅回答模式禁用工具；计划模式过滤写入/变更类工具）
+      final builtinToolsService = ref.read(builtinAgentToolsServiceProvider);
+      var llmTools = const <LlmToolDefinition>[];
+      var toolServerMap = const <String, McpServerConfig>{};
+
+      Future<void> refreshAvailableTools() async {
+        if (!model.supportsTools ||
+            params.responseMode == ChatResponseMode.answerOnly) {
+          llmTools = const [];
+          toolServerMap = const {};
+          return;
+        }
+        var builtinDefs = builtinToolsService.getToolDefinitions();
+        if (params.responseMode == ChatResponseMode.plan) {
+          builtinDefs = builtinDefs
+              .where((t) => !_isRiskyOrMutatingTool(t.name))
+              .toList();
+        }
+        final mcpServers = ref.read(mcpServersProvider);
+        if (mcpServers.any((s) => s.enabled)) {
+          final discovered = await ref
+              .read(mcpClientServiceProvider)
+              .discoverAllTools(mcpServers, cancelToken: cancelToken);
+          toolServerMap = discovered.toolServerMap;
+          final mcpDefs = discovered.tools
+              .map((t) => t.toLlmToolDefinition())
+              .where(
+                (t) =>
+                    params.responseMode != ChatResponseMode.plan ||
+                    !_isRiskyOrMutatingTool(t.name),
+              )
+              .toList();
+          llmTools = [...builtinDefs, ...mcpDefs];
         } else {
-          final lastUserText = llmMessages
-              .where((m) => m.role == 'user' && m.text.trim().isNotEmpty)
-              .lastOrNull
-              ?.text;
-          if (lastUserText != null) {
-            final searchKey = await ref
-                .read(webSearchConfigProvider.notifier)
-                .readApiKey();
-            final results = await ref
-                .read(webSearchServiceProvider)
-                .searchSafely(
-                  query: lastUserText,
-                  config: searchConfig,
-                  apiKey: searchKey,
-                  cancelToken: cancelToken,
-                );
-            if (results.isNotEmpty) {
-              for (final r in results) {
-                if (seenCitationUrls.add(r.url)) {
-                  citations.add(
-                    CitationBlock(
-                      title: r.title.isEmpty ? r.url : r.title,
-                      url: r.url,
-                      snippet: r.snippet.isEmpty ? null : r.snippet,
-                    ),
-                  );
-                }
-              }
-              draft = draft.copyWith(citations: List.unmodifiable(citations));
-              _setStreamingState(conversation.id, draft, immediate: true);
-
-              final searchContext = WebSearchService.formatAsPromptContext(
-                results,
-              );
-              effectiveSystemPrompt =
-                  (effectiveSystemPrompt == null ||
-                      effectiveSystemPrompt.isEmpty)
-                  ? searchContext
-                  : '$effectiveSystemPrompt\n\n$searchContext';
-            }
-          }
+          toolServerMap = const {};
+          llmTools = builtinDefs;
         }
       }
 
-      // 2. 发现已启用的 MCP 工具列表（仅当模型支持工具调用时透传）
-      final mcpServers = ref.read(mcpServersProvider);
-      var llmTools = const <LlmToolDefinition>[];
-      var toolServerMap = const <String, McpServerConfig>{};
-      if (model.supportsTools && mcpServers.any((s) => s.enabled)) {
-        final discovered = await ref
-            .read(mcpClientServiceProvider)
-            .discoverAllTools(mcpServers, cancelToken: cancelToken);
-        llmTools = discovered.tools
-            .map((t) => t.toLlmToolDefinition())
-            .toList();
-        toolServerMap = discovered.toolServerMap;
-      }
+      await refreshAvailableTools();
 
-      // 3. 流式推理 + MCP 多步工具调用循环（最多 5 轮防止死循环）
+      // 3. 流式推理 + 内置/MCP 多步工具调用循环（最多 6 轮防止死循环）
       final workingMessages = List<LlmMessageInput>.from(llmMessages);
-      const maxToolSteps = 5;
+      const maxToolSteps = 6;
 
       for (var step = 0; step < maxToolSteps; step++) {
         final request = LlmChatRequest(
@@ -816,8 +1222,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           }
         }
 
-        // 若本轮没有工具调用（或无对应 MCP Server），则推理结束
-        if (stepToolBuilders.isEmpty || toolServerMap.isEmpty) {
+        // 若本轮没有工具调用（或模型不支持工具），则推理结束
+        if (stepToolBuilders.isEmpty || llmTools.isEmpty) {
           break;
         }
 
@@ -858,28 +1264,86 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           ),
         );
 
-        // 逐个执行 MCP 工具并将结果回填至上下文
+        // 逐个执行内置 Agent 工具或外部 MCP 工具并将结果回填至上下文（遵循当前会话权限模式）
         final mcpClient = ref.read(mcpClientServiceProvider);
+        final approvalHandler = ref.read(toolApprovalHandlerProvider);
+        var shouldRefreshMcpTools = false;
         for (final tc in stepCalls) {
-          final server = toolServerMap[tc.toolName];
+          Map<String, dynamic> parsedArgs = const {};
+          try {
+            final decoded = jsonDecode(tc.argumentsJson);
+            if (decoded is Map<String, dynamic>) parsedArgs = decoded;
+          } catch (_) {}
+
+          final isBuiltin = builtinToolsService.isBuiltinTool(tc.toolName);
+          final needsApproval = _requiresUserApproval(
+            mode: params.permissionMode,
+            toolName: tc.toolName,
+            isBuiltin: isBuiltin,
+          );
+
           McpToolExecutionResult execResult;
-          if (server == null) {
-            execResult = McpToolExecutionResult(
-              content: '未找到工具 ${tc.toolName} 对应的 MCP Server',
-              isError: true,
+          if (needsApproval && approvalHandler != null) {
+            final allowed = await approvalHandler(
+              toolName: tc.toolName,
+              argumentsJson: tc.argumentsJson,
             );
-          } else {
-            Map<String, dynamic> parsedArgs = const {};
-            try {
-              final decoded = jsonDecode(tc.argumentsJson);
-              if (decoded is Map<String, dynamic>) parsedArgs = decoded;
-            } catch (_) {}
-            execResult = await mcpClient.callTool(
-              server: server,
+            if (!allowed) {
+              execResult = const McpToolExecutionResult(
+                content: '用户拒绝了该工具的执行请求。',
+                isError: true,
+              );
+              final resultBlock = ToolResultBlock(
+                callId: tc.callId,
+                toolName: tc.toolName,
+                content: execResult.content,
+                isError: true,
+              );
+              allToolResults.add(resultBlock);
+              draft = draft.copyWith(
+                toolResults: List.unmodifiable(allToolResults),
+              );
+              _setStreamingState(conversation.id, draft, immediate: true);
+              workingMessages.add(
+                LlmMessageInput(
+                  role: 'tool',
+                  text: execResult.content,
+                  toolCallId: tc.callId,
+                  toolName: tc.toolName,
+                ),
+              );
+              continue;
+            }
+          }
+
+          if (isBuiltin) {
+            final builtinRes = await builtinToolsService.execute(
               toolName: tc.toolName,
               arguments: parsedArgs,
               cancelToken: cancelToken,
             );
+            if (builtinRes.mcpConfigChanged) {
+              shouldRefreshMcpTools = true;
+            }
+            execResult = McpToolExecutionResult(
+              content: builtinRes.content,
+              isError: builtinRes.isError,
+            );
+          } else {
+            final server = toolServerMap[tc.toolName];
+            if (server == null) {
+              execResult = McpToolExecutionResult(
+                content: '未找到工具 ${tc.toolName} 对应的 MCP Server',
+                isError: true,
+              );
+            } else {
+              execResult = await mcpClient.callTool(
+                server: server,
+                toolName: tc.toolName,
+                arguments: parsedArgs,
+                cancelToken: cancelToken,
+              );
+            }
           }
 
           final resultBlock = ToolResultBlock(
@@ -902,6 +1366,11 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
               toolName: tc.toolName,
             ),
           );
+        }
+
+        // 若本轮 AI 新创建或连接了 MCP 服务，立即刷新工具清单供下一轮直接调用
+        if (shouldRefreshMcpTools) {
+          await refreshAvailableTools();
         }
       }
     } on LlmException catch (err) {
@@ -945,7 +1414,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         ?errorBlock,
       ];
 
-      // 只要产生了任意内容、思考或错误就落库保存
+      // 只要产生了任意内容、思考或错误就落库保存并挂接到分支树
       if (finalBlocks.isNotEmpty) {
         await db.messageDao.upsertMessage(
           MessagesCompanion.insert(
@@ -964,6 +1433,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             createdAt: Value(startedAt),
           ),
         );
+        final latestConv =
+            await db.conversationDao.getConversationById(conversation.id) ??
+            conversation;
+        final latestParams = ConversationParameters.fromJsonString(
+          latestConv.parametersJson,
+        );
+        final updatedBranch = latestParams.branchState.attachMessage(
+          messageId: messageId,
+          parentId: parentMessageId,
+        );
+        await _saveBranchState(latestConv, updatedBranch);
       }
 
       // 清理内存流式态
@@ -1008,19 +1488,30 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
   final Map<String, StreamingMessageState> _pendingSnapshots = {};
 
-  /// 解析当前会话生效的系统提示词（会话覆盖优先 -> 关联助手预设）
+  /// 解析当前会话生效的系统提示词（会话覆盖优先 -> 关联助手预设 -> 所属工作区指令）
   Future<String?> _resolveSystemPrompt(ConversationEntity conversation) async {
     final override = conversation.systemPromptOverride?.trim();
     if (override != null && override.isNotEmpty) return override;
-    if (conversation.assistantId == null) return null;
-    final assistant = await ref
-        .read(appDatabaseProvider)
-        .assistantDao
-        .getAssistantById(conversation.assistantId!);
-    final presetPrompt = assistant?.systemPrompt.trim();
-    return (presetPrompt != null && presetPrompt.isNotEmpty)
-        ? presetPrompt
-        : null;
+    if (conversation.assistantId != null) {
+      final assistant = await ref
+          .read(appDatabaseProvider)
+          .assistantDao
+          .getAssistantById(conversation.assistantId!);
+      final presetPrompt = assistant?.systemPrompt.trim();
+      if (presetPrompt != null && presetPrompt.isNotEmpty) {
+        return presetPrompt;
+      }
+    }
+    final workspaceId = conversation.folderName;
+    if (workspaceId != null && workspaceId.isNotEmpty) {
+      final workspaces = ref.read(workspacesProvider);
+      for (final ws in workspaces) {
+        if (ws.id == workspaceId && ws.instructions.trim().isNotEmpty) {
+          return ws.instructions.trim();
+        }
+      }
+    }
+    return null;
   }
 
   /// 将数据库 [MessageEntity] 及其沙盒附件异步加载为协议层 [LlmMessageInput]
@@ -1135,6 +1626,43 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       // 自动生成标题属于增强体验，失败静默忽略即可
       AppLogger.debug('自动生成会话标题已跳过: $err');
     }
+  }
+
+  /// 判断工具名是否属于可能产生写入、删除、命令执行或外部状态变更的风险操作
+  static bool _isRiskyOrMutatingTool(String toolName) {
+    final lower = toolName.toLowerCase();
+    return lower.contains('write') ||
+        lower.contains('edit') ||
+        lower.contains('delete') ||
+        lower.contains('remove') ||
+        lower.contains('create') ||
+        lower.contains('install') ||
+        lower.contains('add_mcp') ||
+        lower.contains('exec') ||
+        lower.contains('run') ||
+        lower.contains('shell') ||
+        lower.contains('bash') ||
+        lower.contains('command') ||
+        lower.contains('post') ||
+        lower.contains('put') ||
+        lower.contains('patch');
+  }
+
+  /// 按会话权限模式判定本次工具调用是否需要弹窗请求用户批准
+  static bool _requiresUserApproval({
+    required AgentPermissionMode mode,
+    required String toolName,
+    required bool isBuiltin,
+  }) {
+    if (mode == AgentPermissionMode.fullAccess) return false;
+    final isReadOnlyBuiltin =
+        isBuiltin &&
+        (toolName == BuiltinAgentToolsService.toolUseSkill ||
+            toolName == BuiltinAgentToolsService.toolListSkills ||
+            toolName == BuiltinAgentToolsService.toolListMcpServers);
+    if (isReadOnlyBuiltin) return false;
+    if (mode == AgentPermissionMode.askApproval) return true;
+    return _isRiskyOrMutatingTool(toolName);
   }
 }
 

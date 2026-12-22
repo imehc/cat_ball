@@ -13,7 +13,9 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/utils/platform_utils.dart';
 import '../../../protocols/llm_registry.dart';
+import '../../chat/domain/workspace.dart';
 import '../../providers/application/provider_service.dart';
+import '../../tools/domain/tool_configs.dart';
 
 /// WebDAV 跨端同步配置模型（密码单独存于 `SecureKeyStorage`）
 class WebDavConfig {
@@ -109,11 +111,18 @@ class BackupSyncService {
       });
     }
 
+    final workspaces = _ref.read(workspacesProvider);
+    final mcpServers = _ref.read(mcpServersProvider);
+    final skills = _ref.read(skillsProvider);
+
     final payload = {
       'app': 'Gomao',
       'schemaVersion': currentBackupSchemaVersion,
       'exportedAt': DateTime.now().toIso8601String(),
       'includesApiKeys': includeApiKeys,
+      'workspaces': [for (final w in workspaces) w.toJson()],
+      'mcpServers': [for (final s in mcpServers) s.toJson()],
+      'skills': [for (final s in skills) s.toJson()],
       'providers': providerMaps,
       'models': [
         for (final m in models)
@@ -220,6 +229,65 @@ class BackupSyncService {
     final rawMessages = (decoded['messages'] as List<dynamic>? ?? const [])
         .whereType<Map<String, dynamic>>()
         .toList();
+    final rawWorkspaces = (decoded['workspaces'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ChatWorkspace.fromJson)
+        .where((w) => w.name.trim().isNotEmpty)
+        .toList();
+
+    if (rawWorkspaces.isNotEmpty) {
+      final existingWs = _ref.read(workspacesProvider);
+      final mergedMap = <String, ChatWorkspace>{
+        for (final w in existingWs) w.id: w,
+        for (final w in rawWorkspaces) w.id: w,
+      };
+      await _ref
+          .read(sharedPreferencesProvider)
+          .setString(
+            WorkspacesNotifier.prefKey,
+            jsonEncode(mergedMap.values.map((w) => w.toJson()).toList()),
+          );
+      _ref.invalidate(workspacesProvider);
+    }
+
+    final rawMcpServers = (decoded['mcpServers'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(McpServerConfig.fromJson)
+        .toList();
+    if (rawMcpServers.isNotEmpty) {
+      final existingMcp = _ref.read(mcpServersProvider);
+      final mergedMcp = <String, McpServerConfig>{
+        for (final s in existingMcp) s.id: s,
+        for (final s in rawMcpServers) s.id: s,
+      };
+      await _ref
+          .read(sharedPreferencesProvider)
+          .setString(
+            McpServersNotifier.prefKey,
+            jsonEncode(mergedMcp.values.map((s) => s.toJson()).toList()),
+          );
+      _ref.invalidate(mcpServersProvider);
+    }
+
+    final rawSkills = (decoded['skills'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(SkillConfig.fromJson)
+        .where((s) => s.name.isNotEmpty)
+        .toList();
+    if (rawSkills.isNotEmpty) {
+      final existingSkills = _ref.read(skillsProvider);
+      final mergedSkills = <String, SkillConfig>{
+        for (final s in existingSkills) s.id: s,
+        for (final s in rawSkills) s.id: s,
+      };
+      await _ref
+          .read(sharedPreferencesProvider)
+          .setString(
+            SkillsNotifier.prefKey,
+            jsonEncode(mergedSkills.values.map((s) => s.toJson()).toList()),
+          );
+      _ref.invalidate(skillsProvider);
+    }
 
     // 1. 恢复服务商及其可选密钥
     for (final pMap in rawProviders) {

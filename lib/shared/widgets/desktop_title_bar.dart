@@ -63,8 +63,8 @@ class DesktopTitleBar extends StatelessWidget {
         children: [
           // 底层铺满原生拖拽区域，仅在桌面隐藏标题栏模式下启用
           if (PlatformUtils.isMacOS || PlatformUtils.isWindows)
-            const Positioned.fill(
-              child: DragToMoveArea(child: SizedBox.expand()),
+            Positioned.fill(
+              child: DragToMoveArea(child: const SizedBox.expand()),
             ),
           // 前景控件行
           Row(

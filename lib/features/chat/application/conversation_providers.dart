@@ -117,6 +117,15 @@ class ConversationActions extends _$ConversationActions {
     await db.conversationDao.renameConversation(conversationId, trimmed);
   }
 
+  /// 将会话移入或移出指定工作区
+  Future<void> moveToWorkspace(
+    String conversationId,
+    String? workspaceId,
+  ) async {
+    final db = ref.read(appDatabaseProvider);
+    await db.conversationDao.setFolderName(conversationId, workspaceId);
+  }
+
   /// 删除指定会话及其关联的本地沙盒附件文件
   Future<void> delete(String conversationId) async {
     final db = ref.read(appDatabaseProvider);

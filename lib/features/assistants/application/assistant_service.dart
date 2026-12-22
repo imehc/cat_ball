@@ -40,7 +40,7 @@ class AssistantService {
         description: const Value('清晰、准确、结构化的日常问答与信息整理助手'),
         icon: const Value('sparkles'),
         systemPrompt: const Value(
-          '你是戈矛（Gomao）智能助手。请用清晰、直接、结构化的方式回答问题，必要时使用 Markdown 列表或表格，不确定时坦诚说明。',
+          '请用清晰、直接、结构化的方式回答问题，必要时使用 Markdown 列表或表格，不确定时坦诚说明。',
         ),
         thinkingEnabled: const Value(false),
         thinkingEffort: const Value('off'),

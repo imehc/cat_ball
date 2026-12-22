@@ -4,7 +4,6 @@ import 'package:cat_ball/core/storage/secure_storage.dart';
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/protocols/llm_protocol.dart';
 import 'package:cat_ball/protocols/llm_registry.dart';
-import 'package:cat_ball/protocols/presets/provider_presets.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -74,16 +73,18 @@ void main() {
 
   test('保存服务商时 API Key 仅入加密存储，支持增量拉取去重与级联删除', () async {
     final service = container.read(providerServiceProvider);
-    final deepseekPreset = kProviderPresets.firstWhere(
-      (p) => p.id == 'deepseek',
-    );
 
     final providerId = await service.saveProvider(
       name: 'DeepSeek',
       protocolType: LlmProtocolType.openaiChat,
       baseUrl: 'https://api.deepseek.com/v1',
       apiKey: 'sk-secret-key-999',
-      presetForInitialModels: deepseekPreset,
+    );
+    await service.saveModel(
+      providerId: providerId,
+      modelId: 'deepseek-chat',
+      displayName: 'DeepSeek Chat',
+      isDefault: true,
     );
 
     final entity = await db.providerDao.getProviderById(providerId);
@@ -92,7 +93,7 @@ void main() {
     expect(entity!.apiKeyRef, isNot('sk-secret-key-999'));
     expect(await service.readApiKey(entity), 'sk-secret-key-999');
 
-    // 预设已写入 deepseek-chat 与 deepseek-reasoner；同步远端应只新增 deepseek-v3.2
+    // 已手动添加 deepseek-chat；同步远端应只新增 deepseek-v3.2
     final syncResult = await service.syncRemoteModels(entity);
     expect(syncResult.total, 2);
     expect(syncResult.added, 1);
@@ -100,7 +101,7 @@ void main() {
     final allModels = await db.providerDao
         .watchModelsByProvider(providerId)
         .first;
-    expect(allModels.length, 3);
+    expect(allModels.length, 2);
 
     // 删除服务商后：API Key 与全部下属模型同步清理
     await service.deleteProvider(entity);

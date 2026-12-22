@@ -64,6 +64,7 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
         'max_tokens': request.maxOutputTokens,
       if (request.thinkingEffort != ThinkingEffort.off)
         'reasoning_effort': request.thinkingEffort.storageValue,
+      if (request.enableWebSearch) 'web_search_options': <String, dynamic>{},
       if (request.tools.isNotEmpty)
         'tools': request.tools
             .map(
@@ -152,6 +153,7 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
     CancelToken? cancelToken,
   }) async* {
     final thinkParser = ThinkTagParser();
+    final seenCitationUrls = <String>{};
     String? finishReason;
 
     try {
@@ -211,6 +213,28 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
           );
         }
 
+        // 解析顶级 citations（兼容 Perplexity / OpenRouter 等模型原生联网返回）
+        final topCitations = decoded['citations'];
+        if (topCitations is List) {
+          for (final item in topCitations) {
+            if (item is String &&
+                item.trim().isNotEmpty &&
+                seenCitationUrls.add(item.trim())) {
+              yield CitationEvent(title: item.trim(), url: item.trim());
+            } else if (item is Map<String, dynamic> && item['url'] is String) {
+              final url = (item['url'] as String).trim();
+              if (url.isNotEmpty && seenCitationUrls.add(url)) {
+                yield CitationEvent(
+                  title: (item['title'] as String?)?.trim().isNotEmpty == true
+                      ? (item['title'] as String).trim()
+                      : url,
+                  url: url,
+                );
+              }
+            }
+          }
+        }
+
         final choices = decoded['choices'];
         if (choices is! List || choices.isEmpty) continue;
         final first = choices.first;
@@ -223,6 +247,27 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
 
         final delta = first['delta'];
         if (delta is! Map<String, dynamic>) continue;
+
+        // 解析 OpenAI Chat Completions 原生联网引用注释（annotations[].url_citation）
+        final annotations = delta['annotations'];
+        if (annotations is List) {
+          for (final ann in annotations) {
+            if (ann is! Map<String, dynamic>) continue;
+            final urlCit = ann['url_citation'];
+            if (urlCit is Map<String, dynamic> && urlCit['url'] is String) {
+              final url = (urlCit['url'] as String).trim();
+              if (url.isNotEmpty && seenCitationUrls.add(url)) {
+                yield CitationEvent(
+                  title:
+                      (urlCit['title'] as String?)?.trim().isNotEmpty == true
+                      ? (urlCit['title'] as String).trim()
+                      : url,
+                  url: url,
+                );
+              }
+            }
+          }
+        }
 
         // 1. 优先解析 DeepSeek / OpenRouter / 硅基流动等独立思考字段
         final reasoningChunk =

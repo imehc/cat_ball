@@ -42,6 +42,7 @@ dependencies:
   logger: ^2.6.0
   intl: ^0.20.2
   crypto: ^3.0.6
+  archive: ^4.7.1
 
   # Markdown 与数学公式渲染
   markdown_widget: ^2.3.2+8

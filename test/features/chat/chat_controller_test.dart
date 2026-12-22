@@ -6,6 +6,8 @@ import 'package:cat_ball/core/network/llm_exception.dart';
 import 'package:cat_ball/core/storage/secure_storage.dart';
 import 'package:cat_ball/features/chat/application/chat_controller.dart';
 import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
 import 'package:cat_ball/features/chat/domain/message_block.dart';
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/protocols/llm_protocol.dart';
@@ -170,7 +172,7 @@ void main() {
     expect(msgs[1].plainText, contains('已经输出的前半段'));
   });
 
-  test('editAndResendUserMessage 与 regenerateMessage 正确截断旧分支并重发', () async {
+  test('editAndResendUserMessage 与 regenerateMessage 完整保留历史版本分支并支持来回切换', () async {
     var replyIndex = 0;
     final adapter = _ScriptedAdapter((req, _) async* {
       // 跳过自动标题请求
@@ -191,20 +193,57 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
     final activeId = container.read(activeConversationIdProvider)!;
-    var msgs = await db.messageDao.getMessagesByConversation(activeId);
-    expect(msgs[1].plainText, '回复 #1: 原始提问');
+    Future<List<BranchMessageNode>> readActivePath() async {
+      final conv = (await db.conversationDao.getConversationById(activeId))!;
+      final all = await db.messageDao.getMessagesByConversation(activeId);
+      final branch = ConversationParameters.fromJsonString(
+        conv.parametersJson,
+      ).branchState;
+      return ConversationBranchTree.resolveActivePath(
+        allMessages: all,
+        branchState: branch,
+      );
+    }
 
-    // 重新生成 AI 回复
-    await ctrl.regenerateMessage(msgs[1]);
-    msgs = await db.messageDao.getMessagesByConversation(activeId);
-    expect(msgs.length, 2);
-    expect(msgs[1].plainText, '回复 #2: 原始提问');
+    var path = await readActivePath();
+    expect(path.length, 2);
+    expect(path[1].message.plainText, '回复 #1: 原始提问');
 
-    // 编辑用户消息并重发
-    await ctrl.editAndResendUserMessage(msgs[0], '修改后的提问');
-    msgs = await db.messageDao.getMessagesByConversation(activeId);
-    expect(msgs.length, 2);
-    expect(msgs[0].plainText, '修改后的提问');
-    expect(msgs[1].plainText, '回复 #3: 修改后的提问');
+    // 重新生成 AI 回复：保留回复 #1，新增回复 #2，且当前分支为 2 / 2
+    await ctrl.regenerateMessage(path[1].message);
+    path = await readActivePath();
+    expect(path.length, 2);
+    expect(path[1].message.plainText, '回复 #2: 原始提问');
+    expect(path[1].siblingCount, 2);
+    expect(path[1].siblingIndex, 1);
+
+    // 切回 AI 回复的 1 / 2 分支，旧回答仍然完整存在
+    await ctrl.switchBranch(
+      conversationId: activeId,
+      parentKey: path[1].parentKey,
+      targetMessageId: path[1].previousSiblingId!,
+    );
+    path = await readActivePath();
+    expect(path[1].message.plainText, '回复 #1: 原始提问');
+    expect(path[1].siblingIndex, 0);
+
+    // 编辑用户消息并重发：原提问及其历史回复均保留，生成新用户分支 2 / 2
+    await ctrl.editAndResendUserMessage(path[0].message, '修改后的提问');
+    path = await readActivePath();
+    expect(path.length, 2);
+    expect(path[0].message.plainText, '修改后的提问');
+    expect(path[0].siblingCount, 2);
+    expect(path[0].siblingIndex, 1);
+    expect(path[1].message.plainText, '回复 #3: 修改后的提问');
+
+    // 切回用户消息的 1 / 2 分支，原始提问与原始回答同时恢复
+    await ctrl.switchBranch(
+      conversationId: activeId,
+      parentKey: path[0].parentKey,
+      targetMessageId: path[0].previousSiblingId!,
+    );
+    path = await readActivePath();
+    expect(path[0].message.plainText, '原始提问');
+    expect(path[1].message.plainText, '回复 #1: 原始提问');
   });
 }

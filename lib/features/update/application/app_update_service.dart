@@ -48,9 +48,11 @@ class AppUpdateService {
     }
   }
 
+  /// GitHub 仓库页面地址
+  String get repositoryUrl => 'https://github.com/$repoOwner/$repoName';
+
   /// 检查 GitHub Releases 最新版本信息
   Future<AppUpdateInfo> checkForUpdate({
-    String? mirrorPrefix,
     String? targetPlatformOverride,
   }) async {
     final currentRaw = await _currentVersionProvider();
@@ -65,7 +67,7 @@ class AppUpdateService {
       options: Options(
         headers: const {
           'Accept': 'application/vnd.github+json',
-          'User-Agent': 'Gomao-Updater',
+          'User-Agent': 'cat-ball-updater',
         },
       ),
     );
@@ -86,10 +88,7 @@ class AppUpdateService {
         .map(
           (a) => AppReleaseAsset(
             name: a['name'] as String? ?? '',
-            downloadUrl: _applyMirror(
-              a['browser_download_url'] as String? ?? '',
-              mirrorPrefix,
-            ),
+            downloadUrl: a['browser_download_url'] as String? ?? '',
             sizeBytes: a['size'] as int? ?? 0,
           ),
         )
@@ -315,13 +314,6 @@ class AppUpdateService {
       return null;
     }
   }
-
-  static String _applyMirror(String rawUrl, String? mirrorPrefix) {
-    final mirror = mirrorPrefix?.trim();
-    if (mirror == null || mirror.isEmpty || rawUrl.isEmpty) return rawUrl;
-    final cleanMirror = mirror.endsWith('/') ? mirror : '$mirror/';
-    return '$cleanMirror$rawUrl';
-  }
 }
 
 /// 应用内更新状态控制器
@@ -344,9 +336,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     try {
       final prefs = ref.read(preferencesStorageProvider);
       final service = ref.read(appUpdateServiceProvider);
-      final info = await service.checkForUpdate(
-        mirrorPrefix: prefs.updateMirrorUrl,
-      );
+      final info = await service.checkForUpdate();
 
       if (!info.hasUpdate) {
         state = state.copyWith(

@@ -60,6 +60,20 @@ class ConversationDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 将会话归属到指定工作区（传 `null` 移出工作区）
+  Future<void> setFolderName(String id, String? folderName) {
+    return (update(conversations)..where((t) => t.id.equals(id))).write(
+      ConversationsCompanion(folderName: Value(folderName)),
+    );
+  }
+
+  /// 清空指向已删除工作区的所有会话分组标记
+  Future<void> clearFolderName(String folderName) {
+    return (update(conversations)
+          ..where((t) => t.folderName.equals(folderName)))
+        .write(const ConversationsCompanion(folderName: Value(null)));
+  }
+
   /// 更新会话绑定的模型配置 ID（支持会话中途切换模型）
   Future<void> updateModelConfig(String id, String? modelConfigId) {
     return (update(conversations)..where((t) => t.id.equals(id))).write(

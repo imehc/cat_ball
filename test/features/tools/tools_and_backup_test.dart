@@ -1,19 +1,25 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:cat_ball/core/database/app_database.dart';
 import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/storage/attachment_storage.dart';
 import 'package:cat_ball/core/storage/secure_storage.dart';
 import 'package:cat_ball/features/chat/domain/message_block.dart';
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/features/settings/application/backup_sync_service.dart';
+import 'package:cat_ball/features/settings/application/cache_service.dart';
+import 'package:cat_ball/features/tools/application/builtin_agent_tools.dart';
 import 'package:cat_ball/features/tools/application/mcp_client.dart';
-import 'package:cat_ball/features/tools/application/web_search_service.dart';
+import 'package:cat_ball/features/tools/application/skill_registry_service.dart';
 import 'package:cat_ball/features/tools/domain/tool_configs.dart';
 import 'package:cat_ball/protocols/llm_protocol.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockToolHttpAdapter implements HttpClientAdapter {
@@ -33,48 +39,246 @@ class _MockToolHttpAdapter implements HttpClientAdapter {
 }
 
 void main() {
-  group('WebSearchService 联网检索', () {
-    test('Tavily 搜索解析与 Prompt 上下文格式化', () async {
+  group('McpJsonCodec 标准 Claude/ChatGPT JSON 编解码', () {
+    test('完整解析并回写 stdio(args/env) 与 http(headers) mcpServers JSON', () {
+      const sampleJson = '''{
+        "mcpServers": {
+          "filesystem": {
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+            "env": {"NODE_ENV": "production"}
+          },
+          "remote-docs": {
+            "url": "https://mcp.example.com/mcp",
+            "headers": {"Authorization": "Bearer secret"}
+          }
+        }
+      }''';
+
+      final parsed = McpJsonCodec.parseStandardConfig(sampleJson);
+      expect(parsed.length, 2);
+
+      final fs = parsed.firstWhere((e) => e.name == 'filesystem');
+      expect(fs.transportType, McpTransportType.stdio);
+      expect(fs.command, 'npx');
+      expect(fs.args, ['-y', '@modelcontextprotocol/server-filesystem', '/tmp']);
+      expect(fs.env['NODE_ENV'], 'production');
+
+      final remote = parsed.firstWhere((e) => e.name == 'remote-docs');
+      expect(remote.transportType, McpTransportType.streamableHttp);
+      expect(remote.url, 'https://mcp.example.com/mcp');
+      expect(remote.headers['Authorization'], 'Bearer secret');
+
+      final encoded = McpJsonCodec.encodeStandardConfig(parsed);
+      final reparsed = McpJsonCodec.parseStandardConfig(encoded);
+      expect(reparsed.length, 2);
+      expect(
+        reparsed.firstWhere((e) => e.name == 'remote-docs').headers['Authorization'],
+        'Bearer secret',
+      );
+    });
+  });
+
+  group('SkillRegistryService skills.sh 搜索、拉取与 ZIP 解析', () {
+    test('搜索 skills.sh 并从 GitHub raw 拉取 SKILL.md', () async {
       final dio = Dio();
       dio.httpClientAdapter = _MockToolHttpAdapter((options) async {
+        if (options.uri.host == 'skills.sh') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'skills': [
+                {
+                  'id': 'flutter/agent-plugins/flutter-layout',
+                  'source': 'flutter/agent-plugins',
+                  'skillId': 'flutter-layout',
+                  'name': 'flutter-layout',
+                  'installs': 12345,
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
         return ResponseBody.fromString(
-          jsonEncode({
-            'results': [
-              {
-                'title': 'Flutter 3.50 Release',
-                'url': 'https://flutter.dev/releases',
-                'content': 'Flutter 3.50 brings cupertino_ui updates.',
-              },
-            ],
-          }),
+          '---\n'
+          'name: flutter-layout\n'
+          'description: Build clean responsive Flutter layouts.\n'
+          '---\n\n'
+          '# Steps\nUse LayoutBuilder.',
           200,
           headers: {
-            Headers.contentTypeHeader: ['application/json'],
+            Headers.contentTypeHeader: ['text/plain'],
           },
         );
       });
 
-      final service = WebSearchService(dio: dio);
-      final results = await service.search(
-        query: 'Flutter 3.50',
-        config: const WebSearchConfig(
-          providerType: WebSearchProviderType.tavily,
-          baseUrl: 'https://api.tavily.com',
-        ),
-        apiKey: 'tvly-test',
+      final registry = SkillRegistryService(dio: dio);
+      final items = await registry.searchSkills('flutter');
+      expect(items.length, 1);
+      expect(items.first.source, 'flutter/agent-plugins');
+
+      final skill = await registry.fetchSkillFromRegistry(items.first);
+      expect(skill.name, 'flutter-layout');
+      expect(skill.description, 'Build clean responsive Flutter layouts.');
+      expect(skill.instructions, contains('Use LayoutBuilder.'));
+    });
+
+    test('从 ZIP 压缩包解析多个 SKILL.md 并过滤 __MACOSX 隐藏文件', () {
+      final archive = Archive();
+      final skill1Bytes = utf8.encode(
+        '---\nname: code-review\ndescription: Review diffs.\n---\nCheck edge cases.',
+      );
+      final macosxNoise = utf8.encode('noise');
+      archive.addFile(
+        ArchiveFile('code-review/SKILL.md', skill1Bytes.length, skill1Bytes),
+      );
+      archive.addFile(
+        ArchiveFile('__MACOSX/code-review/._SKILL.md', macosxNoise.length, macosxNoise),
       );
 
-      expect(results.length, 1);
-      expect(results.first.title, 'Flutter 3.50 Release');
-      final formatted = WebSearchService.formatAsPromptContext(results);
-      expect(formatted, contains('https://flutter.dev/releases'));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+      final parsed = SkillRegistryService.parseSkillsFromZip(zipBytes);
+      expect(parsed.length, 1);
+      expect(parsed.first.name, 'code-review');
+      expect(parsed.first.description, 'Review diffs.');
+      expect(parsed.first.instructions, 'Check edge cases.');
+    });
+  });
+
+  group('BuiltinAgentToolsService AI 自主创建/使用 Skill 与连接 MCP', () {
+    test('支持 create_skill -> use_skill 与 add_mcp_server 工具执行', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+
+      final tools = container.read(builtinAgentToolsServiceProvider);
+      final createRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolCreateSkill,
+        arguments: {
+          'name': 'sql-audit',
+          'description': 'Audit SQL queries for safety',
+          'instructions': 'Always check parameterized queries.',
+        },
+      );
+      expect(createRes.isError, isFalse);
+
+      final useRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolUseSkill,
+        arguments: {'name': 'sql-audit'},
+      );
+      expect(useRes.isError, isFalse);
+      expect(useRes.content, contains('Always check parameterized queries.'));
+
+      final addMcpRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolAddMcpServer,
+        arguments: {
+          'name': 'docs-mcp',
+          'url': 'https://mcp.example.com/mcp',
+          'connect_now': false,
+        },
+      );
+      expect(addMcpRes.isError, isFalse);
+      expect(addMcpRes.mcpConfigChanged, isTrue);
+      expect(container.read(mcpServersProvider).single.name, 'docs-mcp');
+    });
+  });
+
+  group('CacheService 本地缓存统计与安全清理', () {
+    test('准确统计数据库、附件/孤儿文件与临时缓存，清理时保留有效附件', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+
+      final docDir = await Directory.systemTemp.createTemp('catball_doc_');
+      final tempDir = await Directory.systemTemp.createTemp('catball_tmp_');
+      addTearDown(() async {
+        await db.close();
+        if (await docDir.exists()) await docDir.delete(recursive: true);
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final storage = AttachmentStorage(
+        rootDirectoryProvider: () async => docDir,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          appDatabaseProvider.overrideWithValue(db),
+          attachmentStorageProvider.overrideWithValue(storage),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 准备一个被引用的附件与一个孤儿附件
+      await db.conversationDao.upsertConversation(
+        ConversationsCompanion.insert(id: 'c1', title: '缓存测试'),
+      );
+      await db.messageDao.upsertMessage(
+        MessagesCompanion.insert(id: 'm1', conversationId: 'c1', role: 'user'),
+      );
+      final keptRel = await storage.saveBytes(
+        bytes: Uint8List.fromList(List.filled(200, 1)),
+        originalFileName: 'kept.png',
+      );
+      await db.attachmentDao.upsertAttachment(
+        AttachmentsCompanion.insert(
+          id: 'a1',
+          messageId: 'm1',
+          fileName: 'kept.png',
+          mimeType: 'image/png',
+          sizeBytes: 200,
+          relativePath: keptRel,
+        ),
+      );
+      final orphanRel = await storage.saveBytes(
+        bytes: Uint8List.fromList(List.filled(300, 2)),
+        originalFileName: 'orphan.png',
+      );
+
+      // 准备临时更新缓存文件
+      final updDir = Directory(p.join(tempDir.path, 'gomao_updates'));
+      await updDir.create(recursive: true);
+      await File(p.join(updDir.path, 'app.dmg')).writeAsBytes(
+        Uint8List.fromList(List.filled(500, 3)),
+      );
+
+      final cacheService = CacheService(
+        container.read(_dummyRefProvider),
+        documentsDirProvider: () async => docDir,
+        tempDirProvider: () async => tempDir,
+      );
+
+      final before = await cacheService.inspect();
+      expect(before.attachmentsFileCount, 2);
+      expect(before.orphanAttachmentsCount, 1);
+      expect(before.orphanAttachmentsBytes, 300);
+      expect(before.tempCacheBytes, 500);
+      expect(before.clearableBytes, 800);
+
+      final freed = await cacheService.clearCache();
+      expect(freed, 800);
+
+      final after = await cacheService.inspect();
+      expect(after.attachmentsFileCount, 1);
+      expect(after.orphanAttachmentsCount, 0);
+      expect(after.tempCacheBytes, 0);
+      expect(await (await storage.resolveFile(keptRel)).exists(), isTrue);
+      expect(await (await storage.resolveFile(orphanRel)).exists(), isFalse);
     });
   });
 
   group('McpClientService HTTP JSON-RPC 2.0', () {
-    test('支持 tools/list 发现与 tools/call 执行（含 SSE 包装响应）', () async {
+    test('支持 tools/list 发现与 tools/call 执行（含 SSE 包装响应与自定义 Headers）', () async {
+      RequestOptions? captured;
       final dio = Dio();
       dio.httpClientAdapter = _MockToolHttpAdapter((options) async {
+        captured = options;
         final req = options.data as Map<String, dynamic>;
         final method = req['method'] as String;
         if (method == 'tools/list') {
@@ -100,7 +304,6 @@ void main() {
             200,
           );
         }
-        // 模拟 SSE 包装的 tools/call 返回
         return ResponseBody.fromString(
           'event: message\n'
           'data: ${jsonEncode({
@@ -122,10 +325,12 @@ void main() {
         name: 'Weather MCP',
         transportType: McpTransportType.streamableHttp,
         url: 'https://mcp.local/rpc',
+        headers: {'X-API-Key': 'secret-123'},
       );
 
       final tools = await client.listToolsForServer(server);
       expect(tools.single.name, 'get_weather');
+      expect(captured?.headers['X-API-Key'], 'secret-123');
 
       final res = await client.callTool(
         server: server,
@@ -143,7 +348,6 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
 
-      // 1. 源数据库写入测试数据
       final sourceDb = AppDatabase.inMemory();
       final sourceSec = InMemorySecureKeyStorage();
       final sourceContainer = ProviderContainer(
@@ -180,9 +384,9 @@ void main() {
           conversationId: 'conv_1',
           role: 'user',
           blocksJson: Value(
-            encodeMessageBlocks([const TextBlock(text: '你好戈矛')]),
+            encodeMessageBlocks([const TextBlock(text: '你好')]),
           ),
-          plainText: const Value('你好戈矛'),
+          plainText: const Value('你好'),
         ),
       );
 
@@ -196,7 +400,6 @@ void main() {
           .buildBackupJson(includeApiKeys: true);
       expect(backupWithKeys, contains('sk-ant-backup-key'));
 
-      // 2. 恢复至全新空库
       final targetDb = AppDatabase.inMemory();
       final targetSec = InMemorySecureKeyStorage();
       final targetContainer = ProviderContainer(
@@ -233,3 +436,5 @@ void main() {
     });
   });
 }
+
+final _dummyRefProvider = Provider<Ref>((ref) => ref);

@@ -18,6 +18,8 @@ import '../../../core/utils/text_utils.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
 import '../../providers/application/provider_service.dart';
+import '../domain/conversation_branch.dart';
+import '../domain/conversation_parameters.dart';
 import '../domain/message_block.dart';
 
 /// 解耦的语音录制与语音转文字（STT）服务
@@ -129,14 +131,19 @@ class ConversationExportService {
     bool includeThinking = true,
   }) async {
     final db = _ref.read(appDatabaseProvider);
-    final messages = await db.messageDao.getMessagesByConversation(
+    final allMessages = await db.messageDao.getMessagesByConversation(
       conversation.id,
     );
+    final branchState = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    ).branchState;
+    final messages = ConversationBranchTree.resolveActivePath(
+      allMessages: allMessages,
+      branchState: branchState,
+    ).map((n) => n.message).toList();
 
     final buf = StringBuffer();
     buf.writeln('# ${conversation.title}');
-    buf.writeln();
-    buf.writeln('> Exported from Gomao（戈矛）');
     buf.writeln();
 
     for (final msg in messages) {

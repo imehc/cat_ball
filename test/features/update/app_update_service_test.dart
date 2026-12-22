@@ -131,14 +131,13 @@ void main() {
       );
 
       final info = await service.checkForUpdate(
-        mirrorPrefix: 'https://mirror.example.com/',
         targetPlatformOverride: 'android',
       );
       expect(info.hasUpdate, isTrue);
       expect(info.tagName, 'v2.2.0');
       expect(
         info.matchedAsset?.downloadUrl,
-        startsWith('https://mirror.example.com/https://github.com/'),
+        startsWith('https://github.com/imehc/cat_ball/releases/download/'),
       );
       expect(info.expectedSha256, validHash);
 

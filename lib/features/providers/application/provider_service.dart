@@ -8,7 +8,6 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
-import '../../../protocols/presets/provider_presets.dart';
 
 const _uuid = Uuid();
 
@@ -82,7 +81,7 @@ class ProviderService {
     );
   }
 
-  /// 新增或更新服务商（同时写入加密 API Key；新增自预设时可选自动导入推荐起步模型）
+  /// 新增或更新服务商（同时写入加密 API Key）
   Future<String> saveProvider({
     String? id,
     required String name,
@@ -91,7 +90,6 @@ class ProviderService {
     String? apiKey,
     Map<String, String> customHeaders = const {},
     bool enabled = true,
-    ProviderPreset? presetForInitialModels,
   }) async {
     final db = _ref.read(appDatabaseProvider);
     final secureStorage = _ref.read(secureKeyStorageProvider);
@@ -121,37 +119,6 @@ class ProviderService {
         updatedAt: Value(now),
       ),
     );
-
-    // 仅在新建服务商且选用了含推荐模型的预设时自动写入起步模型
-    if (id == null &&
-        presetForInitialModels != null &&
-        presetForInitialModels.recommendedModels.isNotEmpty) {
-      final hasDefault = (await db.providerDao.getDefaultModel()) != null;
-      final companions = <ModelConfigsCompanion>[];
-      for (
-        var i = 0;
-        i < presetForInitialModels.recommendedModels.length;
-        i++
-      ) {
-        final m = presetForInitialModels.recommendedModels[i];
-        companions.add(
-          ModelConfigsCompanion.insert(
-            id: _uuid.v4(),
-            providerId: providerId,
-            modelId: m.modelId,
-            displayName: m.displayName,
-            contextWindow: Value(m.contextWindow),
-            supportsVision: Value(m.supportsVision),
-            supportsReasoning: Value(m.supportsReasoning),
-            supportsTools: Value(m.supportsTools),
-            supportsWebSearch: Value(m.supportsWebSearch),
-            isDefault: Value(!hasDefault && i == 0),
-            sortOrder: Value(i),
-          ),
-        );
-      }
-      await db.providerDao.upsertModels(companions);
-    }
 
     return providerId;
   }

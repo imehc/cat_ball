@@ -55,7 +55,11 @@ class PlatformUtils {
       window.title = 'Gomao';
       window.minimumSize = const Size(720, 520).toNative();
       window.setSize(const Size(1180, 760).toNative(), false);
-      if (isMacOS || isWindows) {
+      if (isMacOS) {
+        // window_manager 0.7+ 中 TitleBarStyle.hidden 默认会一并隐藏红绿灯，需显式恢复窗口控制按钮
+        window.titleBarStyle = TitleBarStyle.hidden;
+        window.isWindowControlButtonsVisible = true;
+      } else if (isWindows) {
         window.titleBarStyle = TitleBarStyle.hidden;
       }
       window.center();

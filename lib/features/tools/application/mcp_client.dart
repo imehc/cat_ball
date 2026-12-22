@@ -208,9 +208,10 @@ class McpClientService {
       url,
       data: payload,
       options: Options(
-        headers: const {
+        headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json, text/event-stream',
+          ...server.headers,
         },
         responseType: ResponseType.plain,
       ),
@@ -235,7 +236,11 @@ class McpClientService {
       throw StateError('Stdio MCP 命令不能为空');
     }
 
-    final process = await Process.start(server.command.trim(), server.args);
+    final process = await Process.start(
+      server.command.trim(),
+      server.args,
+      environment: server.env.isEmpty ? null : server.env,
+    );
     final lineController = StreamController<String>();
     final stdoutSub = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -332,3 +337,26 @@ class McpClientService {
 final mcpClientServiceProvider = Provider<McpClientService>(
   (ref) => McpClientService(dio: ref.watch(llmDioProvider)),
 );
+
+/// 缓存各 MCP Server 最近一次连接发现的工具列表（供设置页卡片直接展示，切换分组不丢失）
+class McpDiscoveredToolsNotifier
+    extends Notifier<Map<String, List<McpToolInfo>>> {
+  @override
+  Map<String, List<McpToolInfo>> build() => const {};
+
+  void setTools(String serverId, List<McpToolInfo> tools) {
+    state = {...state, serverId: List.unmodifiable(tools)};
+  }
+
+  void clear(String serverId) {
+    if (!state.containsKey(serverId)) return;
+    final next = Map<String, List<McpToolInfo>>.from(state)..remove(serverId);
+    state = next;
+  }
+}
+
+final mcpDiscoveredToolsProvider =
+    NotifierProvider<
+      McpDiscoveredToolsNotifier,
+      Map<String, List<McpToolInfo>>
+    >(McpDiscoveredToolsNotifier.new);

@@ -35,7 +35,7 @@ void main() {
     await tester.runAsync(() => db.close());
   }
 
-  testWidgets('宽屏桌面布局展示常驻侧边栏与戈矛欢迎页，并可跳转设置切换语言', (tester) async {
+  testWidgets('宽屏桌面布局展示常驻侧边栏与工作区入口，并可以桌面模态窗打开设置切换语言', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -43,16 +43,18 @@ void main() {
     await tester.pumpWidget(buildTestApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('欢迎使用戈矛（Gomao）'), findsOneWidget);
+    expect(find.text('尚未配置模型'), findsOneWidget);
     expect(find.text('新建对话'), findsOneWidget);
+    expect(find.text('工作区'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
 
-    // 打开设置页并验证左右分栏设置项显示
+    // 打开设置模态窗并验证左右分栏设置项显示
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
 
-    expect(find.text('通用与外观'), findsOneWidget);
+    expect(find.text('通用'), findsOneWidget);
     expect(find.text('服务商与模型'), findsOneWidget);
+    expect(find.text('MCP 与 Skills'), findsOneWidget);
 
     // 切换语言为 English，界面文案应即时响应更新
     await tester.tap(find.text('English'));
@@ -60,6 +62,7 @@ void main() {
 
     expect(find.text('General'), findsOneWidget);
     expect(find.text('Providers & Models'), findsOneWidget);
+    expect(find.text('MCP & Skills'), findsOneWidget);
 
     await unmountAndDrain(tester);
   });
@@ -72,7 +75,7 @@ void main() {
     await tester.pumpWidget(buildTestApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('欢迎使用戈矛（Gomao）'), findsOneWidget);
+    expect(find.text('尚未配置模型'), findsOneWidget);
     expect(find.byType(CupertinoNavigationBar), findsOneWidget);
 
     // 点击导航栏左侧图标打开抽屉
