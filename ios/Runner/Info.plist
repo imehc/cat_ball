@@ -67,7 +67,11 @@
 		<key>UIApplicationSupportsIndirectInputEvents</key>
 		<true/>
 		<key>NSMicrophoneUsageDescription</key>
-		<string>We need to access to the microphone to record audio file</string>
+		<string>We need access to the microphone for voice input.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>We need access to your photo library to attach images in chat.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>We need access to your camera to take photos for chat.</string>
 		<key>UIStatusBarHidden</key>
 		<false/>
 		<key>UIViewControllerBasedStatusBarAppearance</key>

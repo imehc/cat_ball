@@ -10,19 +10,22 @@ import '../../../../core/utils/platform_utils.dart';
 import '../../../../protocols/llm_protocol.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
+import '../../../attachments/application/attachment_picker_service.dart';
+import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../application/chat_controller.dart';
+import '../../application/voice_and_export_service.dart';
 import '../../domain/conversation_parameters.dart';
 import 'conversation_settings_dialog.dart';
 
 /// 现代多行复合对话输入面板
 ///
-/// 针对桌面端与移动端差异化打磨输入体验：
-/// - **多行自适应**：随内容从 1 行平滑增长至 6 行后内部滚动，彻底告别旧版固定 40px 单行框；
-/// - **桌面端键盘行为**：读取 `appSettings.sendWithEnter`，支持 `Enter` 发送 / `Shift+Enter` 换行，
-///   或关闭后切换为 `Enter` 换行 / `Cmd(Ctrl)+Enter` 发送；
-/// - **移动端**：软键盘回车自然换行，右侧提供醒目的发送/停止按钮；
-/// - **快捷工具条**：支持一键切换深度思考强度（关闭 / 轻度 / 均衡 / 深度）与打开会话参数弹窗。
+/// 针对桌面端与移动端差异化打磨输入与多模态体验：
+/// - **多行自适应**：随内容从 1 行平滑增长至 6 行后内部滚动；
+/// - **多模态附件**：支持相册/拍照/多文件拾取、桌面端 `Cmd/Ctrl + V` 直接粘贴剪贴板图片及窗口拖拽上传；
+/// - **语音转写**：点击麦克风一键开始/结束录音并转写填入输入框；
+/// - **桌面端键盘行为**：读取 `appSettings.sendWithEnter`，支持 `Enter` 发送 / `Shift+Enter` 换行；
+/// - **快捷工具条**：一键切换深度思考强度（关闭 / 轻度 / 均衡 / 深度）与打开会话参数弹窗。
 class ChatComposer extends HookConsumerWidget {
   const ChatComposer({
     super.key,
@@ -42,8 +45,12 @@ class ChatComposer extends HookConsumerWidget {
     final controller = useTextEditingController();
     final focusNode = useFocusNode();
     final hasText = useState(false);
+    final isRecording = useState(false);
+    final isTranscribing = useState(false);
+
     final settings = ref.watch(appSettingsProvider);
     final draft = ref.watch(chatDraftProvider);
+    final pendingAttachments = ref.watch(pendingAttachmentsProvider);
     final tokens = context.tokens;
     final l10n = context.l10n;
 
@@ -63,13 +70,164 @@ class ChatComposer extends HookConsumerWidget {
           )
         : draft.parameters;
 
+    final canSend = hasText.value || pendingAttachments.isNotEmpty;
+
+    void applyPickResult(PickAttachmentsResult result) {
+      if (result.attachments.isNotEmpty) {
+        ref
+            .read(pendingAttachmentsProvider.notifier)
+            .addAll(result.attachments);
+      }
+      if (result.skippedTooLarge > 0 && context.mounted) {
+        GomaoToast.show(context, l10n.attachmentTooLarge, isError: true);
+      }
+    }
+
+    Future<void> handlePasteImage({bool showEmptyToast = false}) async {
+      final image = await ref
+          .read(attachmentPickerServiceProvider)
+          .readClipboardImage();
+      if (image != null) {
+        ref.read(pendingAttachmentsProvider.notifier).addAll([image]);
+      } else if (showEmptyToast && context.mounted) {
+        GomaoToast.show(context, l10n.clipboardNoImage);
+      }
+    }
+
+    Future<void> handlePickAttachments() async {
+      final picker = ref.read(attachmentPickerServiceProvider);
+      if (PlatformUtils.isDesktop) {
+        await showCupertinoModalPopup<void>(
+          context: context,
+          builder: (sheetCtx) => CupertinoActionSheet(
+            title: Text(l10n.attachFile),
+            actions: [
+              CupertinoActionSheetAction(
+                onPressed: () async {
+                  Navigator.of(sheetCtx).pop();
+                  applyPickResult(await picker.pickFiles());
+                },
+                child: Text(l10n.chooseFiles),
+              ),
+              CupertinoActionSheetAction(
+                onPressed: () async {
+                  Navigator.of(sheetCtx).pop();
+                  await handlePasteImage(showEmptyToast: true);
+                },
+                child: Text(l10n.pasteImage),
+              ),
+            ],
+            cancelButton: CupertinoActionSheetAction(
+              onPressed: () => Navigator.of(sheetCtx).pop(),
+              child: Text(l10n.cancel),
+            ),
+          ),
+        );
+        return;
+      }
+
+      // 移动端提供相册、拍照与系统文件三种选择
+      await showCupertinoModalPopup<void>(
+        context: context,
+        builder: (sheetCtx) => CupertinoActionSheet(
+          title: Text(l10n.attachFile),
+          actions: [
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.of(sheetCtx).pop();
+                applyPickResult(await picker.pickImagesFromGallery());
+              },
+              child: Text(l10n.pickImageGallery),
+            ),
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.of(sheetCtx).pop();
+                applyPickResult(await picker.takePhoto());
+              },
+              child: Text(l10n.takePhoto),
+            ),
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.of(sheetCtx).pop();
+                applyPickResult(await picker.pickFiles());
+              },
+              child: Text(l10n.chooseFiles),
+            ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            onPressed: () => Navigator.of(sheetCtx).pop(),
+            child: Text(l10n.cancel),
+          ),
+        ),
+      );
+    }
+
+    Future<void> handleVoiceToggle() async {
+      if (isTranscribing.value) return;
+      final voice = ref.read(voiceTranscriptionServiceProvider);
+
+      if (!isRecording.value) {
+        final started = await voice.startRecording();
+        if (started) {
+          isRecording.value = true;
+          if (context.mounted) {
+            GomaoToast.show(
+              context,
+              l10n.voiceRecording,
+              icon: CupertinoIcons.mic_fill,
+            );
+          }
+        }
+        return;
+      }
+
+      // 停止录音并调用转写
+      isRecording.value = false;
+      final audioPath = await voice.stopRecording();
+      if (audioPath == null) return;
+
+      isTranscribing.value = true;
+      try {
+        final text = await voice.transcribeFile(audioPath);
+        if (text.isNotEmpty) {
+          final prefix = controller.text.isEmpty ? '' : '${controller.text} ';
+          controller.text = '$prefix$text';
+          controller.selection = TextSelection.collapsed(
+            offset: controller.text.length,
+          );
+        }
+      } on LlmException catch (err) {
+        if (context.mounted) {
+          GomaoToast.show(context, err.message, isError: true);
+        }
+      } catch (err) {
+        if (context.mounted) {
+          GomaoToast.show(context, '$err', isError: true);
+        }
+      } finally {
+        isTranscribing.value = false;
+      }
+    }
+
     Future<void> handleSend() async {
       final text = controller.text.trim();
-      if (text.isEmpty || isStreaming) return;
+      if ((text.isEmpty && pendingAttachments.isEmpty) || isStreaming) return;
+      final attachments = ref
+          .read(pendingAttachmentsProvider.notifier)
+          .takeAll();
       controller.clear();
       try {
-        await ref.read(chatControllerProvider.notifier).sendMessage(text: text);
+        await ref
+            .read(chatControllerProvider.notifier)
+            .sendMessage(text: text, attachments: attachments);
       } on LlmException catch (err) {
+        // 发送前校验失败（如未配模型）恢复草稿与附件，避免用户重新输入
+        if (controller.text.isEmpty && text.isNotEmpty) {
+          controller.text = text;
+        }
+        if (attachments.isNotEmpty) {
+          ref.read(pendingAttachmentsProvider.notifier).addAll(attachments);
+        }
         if (context.mounted) {
           GomaoToast.show(
             context,
@@ -108,31 +266,36 @@ class ChatComposer extends HookConsumerWidget {
           );
     }
 
-    /// 桌面端键盘拦截：区分 Enter 发送 vs Shift+Enter 换行 vs Cmd/Ctrl+Enter 发送
+    /// 桌面端键盘拦截：支持 Cmd/Ctrl + V 直接粘贴图片，以及 Enter / Shift+Enter 发送策略
     KeyEventResult handleKeyEvent(FocusNode node, KeyEvent event) {
       if (!PlatformUtils.isDesktop) return KeyEventResult.ignored;
       if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+      final hardware = HardwareKeyboard.instance;
+      final hasPrimaryMod = PlatformUtils.isApple
+          ? hardware.isMetaPressed
+          : hardware.isControlPressed;
+
+      // Cmd/Ctrl + V：尝试检查剪贴板图片，若有图片则自动转为附件（纯文本仍交由输入框原生粘贴）
+      if (hasPrimaryMod && event.logicalKey == LogicalKeyboardKey.keyV) {
+        handlePasteImage(showEmptyToast: false);
+        return KeyEventResult.ignored;
+      }
 
       final isEnter =
           event.logicalKey == LogicalKeyboardKey.enter ||
           event.logicalKey == LogicalKeyboardKey.numpadEnter;
       if (!isEnter) return KeyEventResult.ignored;
 
-      final hardware = HardwareKeyboard.instance;
       final hasShift = hardware.isShiftPressed;
-      final hasPrimaryMod = PlatformUtils.isApple
-          ? hardware.isMetaPressed
-          : hardware.isControlPressed;
 
       if (settings.sendWithEnter) {
-        // 默认 Enter 直接发送，Shift+Enter 插入换行
         if (!hasShift && !hardware.isAltPressed) {
           handleSend();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       } else {
-        // 关闭直接发送时：仅 Cmd/Ctrl + Enter 发送，普通 Enter 换行
         if (hasPrimaryMod) {
           handleSend();
           return KeyEventResult.handled;
@@ -170,13 +333,25 @@ class ChatComposer extends HookConsumerWidget {
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // 待发送图片与文档附件预览条
+            DraftAttachmentStrip(
+              attachments: pendingAttachments,
+              onRemove: (id) {
+                ref.read(pendingAttachmentsProvider.notifier).removeById(id);
+              },
+            ),
             Focus(
               onKeyEvent: handleKeyEvent,
               child: CupertinoTextField(
                 controller: controller,
                 focusNode: focusNode,
-                placeholder: l10n.inputPlaceholder,
+                placeholder: isTranscribing.value
+                    ? l10n.voiceTranscribing
+                    : isRecording.value
+                    ? l10n.voiceRecording
+                    : l10n.inputPlaceholder,
                 minLines: 1,
                 maxLines: 6,
                 textInputAction: TextInputAction.newline,
@@ -188,15 +363,44 @@ class ChatComposer extends HookConsumerWidget {
                   height: 1.45,
                 ),
                 placeholderStyle: TextStyle(
-                  color: tokens.textTertiary,
+                  color: isRecording.value
+                      ? tokens.danger
+                      : tokens.textTertiary,
                   fontSize: 15,
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            // 底部快捷工具栏（思考模式档位 + 会话参数设置 + 发送/停止主按钮）
+            // 底部快捷工具栏（附件 + 语音 + 思考模式档位 + 会话参数 + 发送/停止按钮）
             Row(
               children: [
+                CupertinoButton(
+                  padding: const EdgeInsets.all(6),
+                  minimumSize: const Size(32, 32),
+                  onPressed: handlePickAttachments,
+                  child: Icon(
+                    CupertinoIcons.paperclip,
+                    size: 18,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.all(6),
+                  minimumSize: const Size(32, 32),
+                  onPressed: handleVoiceToggle,
+                  child: isTranscribing.value
+                      ? const CupertinoActivityIndicator(radius: 7)
+                      : Icon(
+                          isRecording.value
+                              ? CupertinoIcons.stop_circle_fill
+                              : CupertinoIcons.mic,
+                          size: 18,
+                          color: isRecording.value
+                              ? tokens.danger
+                              : tokens.textSecondary,
+                        ),
+                ),
+                const SizedBox(width: 4),
                 if (showThinkingToggle) ...[
                   GestureDetector(
                     onTap: handleCycleThinkingEffort,
@@ -245,7 +449,7 @@ class ChatComposer extends HookConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
                 ],
                 CupertinoButton(
                   padding: const EdgeInsets.all(6),
@@ -263,7 +467,6 @@ class ChatComposer extends HookConsumerWidget {
                   ),
                 ),
                 const Spacer(),
-                // 生成中显示红色停止按钮，空闲时显示发送按钮
                 if (isStreaming)
                   CupertinoButton(
                     padding: const EdgeInsets.symmetric(
@@ -298,17 +501,13 @@ class ChatComposer extends HookConsumerWidget {
                   CupertinoButton(
                     padding: const EdgeInsets.all(8),
                     minimumSize: const Size(36, 36),
-                    color: hasText.value
-                        ? tokens.accent
-                        : tokens.surfaceSecondary,
+                    color: canSend ? tokens.accent : tokens.surfaceSecondary,
                     borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-                    onPressed: hasText.value ? handleSend : null,
+                    onPressed: canSend ? handleSend : null,
                     child: Icon(
                       CupertinoIcons.arrow_up,
                       size: 16,
-                      color: hasText.value
-                          ? tokens.onAccent
-                          : tokens.textTertiary,
+                      color: canSend ? tokens.onAccent : tokens.textTertiary,
                     ),
                   ),
               ],

@@ -130,5 +130,22 @@
   "codeCopied": "Code copied",
   "messageDeleted": "Message deleted",
   "generationStopped": "Stopped",
-  "tokensUsage": "{prompt} in · {completion} out"
+  "tokensUsage": "{prompt} in · {completion} out",
+  "attachFile": "Attach File",
+  "pickImageGallery": "Photo Library",
+  "takePhoto": "Take Photo",
+  "chooseFiles": "Choose Files",
+  "pasteImage": "Paste Image",
+  "dropFilesHint": "Drop images or documents to attach",
+  "attachmentTooLarge": "File is too large (max 20 MB)",
+  "clipboardNoImage": "No image found in clipboard",
+  "voiceRecordStart": "Voice Input",
+  "voiceRecording": "Recording... tap to stop",
+  "voiceTranscribing": "Transcribing...",
+  "voiceNoCompatibleProvider": "Please configure an OpenAI-compatible provider for speech-to-text.",
+  "exportMarkdown": "Export Markdown",
+  "exportIncludeThinking": "Include thinking process",
+  "exportSuccess": "Exported successfully",
+  "documentPreviewTitle": "Attachment Preview",
+  "noExtractedText": "No previewable text extracted from this file."
 }

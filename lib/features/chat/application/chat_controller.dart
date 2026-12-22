@@ -12,6 +12,7 @@ import '../../../core/network/llm_exception.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
+import '../../attachments/application/file_processor.dart';
 import '../../providers/application/provider_service.dart';
 import '../domain/conversation_parameters.dart';
 import '../domain/message_block.dart';
@@ -326,14 +327,18 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     );
   }
 
-  /// 发送用户消息并流式请求模型回复
+  /// 发送用户消息（可附带多模态图片/PDF/文档附件）并流式请求模型回复
   ///
   /// 若当前无激活会话则自动创建会话；发送失败（如未配置模型）抛出 [LlmException]。
-  Future<void> sendMessage({required String text}) async {
+  Future<void> sendMessage({
+    required String text,
+    List<DraftAttachment> attachments = const [],
+  }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty && attachments.isEmpty) return;
 
     final db = ref.read(appDatabaseProvider);
+    final attachmentStorage = ref.read(attachmentStorageProvider);
     var activeId = ref.read(activeConversationIdProvider);
     ConversationEntity? conversation = activeId == null
         ? null
@@ -349,6 +354,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       );
     }
 
+    final initialTitleSource = trimmed.isNotEmpty
+        ? trimmed
+        : attachments.first.fileName;
+
     var isFirstRound = false;
     if (conversation == null) {
       isFirstRound = true;
@@ -358,7 +367,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       await db.conversationDao.upsertConversation(
         ConversationsCompanion.insert(
           id: newId,
-          title: TextUtils.truncate(trimmed.replaceAll('\n', ' '), 32),
+          title: TextUtils.truncate(
+            initialTitleSource.replaceAll('\n', ' '),
+            32,
+          ),
           modelConfigId: Value(model.id),
           assistantId: Value(draft.assistantId),
           systemPromptOverride: Value(draft.systemPromptOverride),
@@ -384,11 +396,45 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       }
     }
 
-    // 1. 写入用户消息
-    final userBlocks = <MessageBlock>[TextBlock(text: trimmed)];
+    // 1. 落盘附件到应用沙盒并写入用户消息与附件索引表
+    final userMessageId = _uuid.v4();
+    final attachmentBlocks = <AttachmentBlock>[];
+    final attachmentCompanions = <AttachmentsCompanion>[];
+    for (final att in attachments) {
+      final relativePath = await attachmentStorage.saveBytes(
+        bytes: att.bytes,
+        originalFileName: att.fileName,
+      );
+      attachmentBlocks.add(
+        AttachmentBlock(
+          attachmentId: att.id,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+        ),
+      );
+      attachmentCompanions.add(
+        AttachmentsCompanion.insert(
+          id: att.id,
+          messageId: userMessageId,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          relativePath: relativePath,
+          extractedText: Value(att.extractedText),
+          width: Value(att.width),
+          height: Value(att.height),
+        ),
+      );
+    }
+
+    final userBlocks = <MessageBlock>[
+      ...attachmentBlocks,
+      if (trimmed.isNotEmpty) TextBlock(text: trimmed),
+    ];
     await db.messageDao.upsertMessage(
       MessagesCompanion.insert(
-        id: _uuid.v4(),
+        id: userMessageId,
         conversationId: conversation!.id,
         role: 'user',
         blocksJson: Value(encodeMessageBlocks(userBlocks)),
@@ -397,6 +443,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         createdAt: Value(DateTime.now()),
       ),
     );
+    if (attachmentCompanions.isNotEmpty) {
+      await db.attachmentDao.upsertAttachments(attachmentCompanions);
+    }
 
     // 2. 启动流式推理
     final succeeded = await _runStreamingInference(
@@ -405,7 +454,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     );
 
     // 3. 首轮对话成功结束后异步生成精简标题（静默执行，失败不影响主流程）
-    if (succeeded && isFirstRound) {
+    if (succeeded && isFirstRound && trimmed.isNotEmpty) {
       unawaited(_autoGenerateTitle(conversation.id, trimmed, model));
     }
   }
@@ -500,9 +549,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     await _runStreamingInference(conversation: conversation, model: model);
   }
 
-  /// 删除单条消息
-  Future<void> deleteMessage(String messageId) {
-    return ref.read(appDatabaseProvider).messageDao.deleteMessage(messageId);
+  /// 删除单条消息并同步清理其关联的沙盒附件文件
+  Future<void> deleteMessage(String messageId) async {
+    final db = ref.read(appDatabaseProvider);
+    final storage = ref.read(attachmentStorageProvider);
+    final attachments = await db.attachmentDao.getAttachmentsByMessage(
+      messageId,
+    );
+    await db.messageDao.deleteMessage(messageId);
+    for (final item in attachments) {
+      await storage.deleteByRelativePath(item.relativePath);
+    }
   }
 
   /// 核心流式推理管线（内存节流更新 + 完成/取消/异常统一落库）
@@ -539,7 +596,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       validHistory = validHistory.sublist(validHistory.length - limit);
     }
 
-    final llmMessages = validHistory.map(_toLlmMessageInput).toList();
+    final llmMessages = <LlmMessageInput>[];
+    for (final item in validHistory) {
+      llmMessages.add(await _toLlmMessageInputAsync(item));
+    }
 
     // 仅当模型具备推理能力或用户显式开启思考时传递 thinkingEffort
     final effectiveEffort = model.supportsReasoning
@@ -765,8 +825,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         : null;
   }
 
-  /// 将数据库 [MessageEntity] 转换为协议层 [LlmMessageInput]
-  LlmMessageInput _toLlmMessageInput(MessageEntity entity) {
+  /// 将数据库 [MessageEntity] 及其沙盒附件异步加载为协议层 [LlmMessageInput]
+  Future<LlmMessageInput> _toLlmMessageInputAsync(MessageEntity entity) async {
     final blocks = decodeMessageBlocks(entity.blocksJson);
     final textParts = <String>[];
     String? thinkingText;
@@ -788,11 +848,42 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       }
     }
 
+    final db = ref.read(appDatabaseProvider);
+    final storage = ref.read(attachmentStorageProvider);
+    final attachmentEntities = await db.attachmentDao.getAttachmentsByMessage(
+      entity.id,
+    );
+    final llmAttachments = <LlmAttachmentInput>[];
+    for (final att in attachmentEntities) {
+      Uint8List? bytes;
+      // 图片与 PDF 需要读取二进制字节（供多模态视觉/原生 PDF 协议编码）
+      if (att.mimeType.startsWith('image/') ||
+          att.mimeType == 'application/pdf') {
+        try {
+          final file = await storage.resolveFile(att.relativePath);
+          if (await file.exists()) {
+            bytes = await file.readAsBytes();
+          }
+        } catch (err) {
+          AppLogger.warning('读取附件文件失败: ${att.relativePath}', err);
+        }
+      }
+      llmAttachments.add(
+        LlmAttachmentInput(
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          bytes: bytes,
+          extractedText: att.extractedText,
+        ),
+      );
+    }
+
     return LlmMessageInput(
       role: entity.role,
       text: textParts.join('\n'),
       thinkingText: thinkingText,
       thinkingSignature: thinkingSignature,
+      attachments: llmAttachments,
     );
   }
 

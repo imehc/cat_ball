@@ -56,6 +56,12 @@ dependencies:
   share_plus: ^13.3.1
   package_info_plus: ^10.2.2
   url_launcher: ^6.3.1
+  image_picker: ^1.2.4
+  desktop_drop: ^0.8.0
+  syncfusion_flutter_pdf: ^36.1.28
+  mime: ^2.1.0
+  image: ^4.13.1
+  pasteboard: ^0.6.2
 
 dev_dependencies:
   flutter_test:

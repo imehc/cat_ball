@@ -11,6 +11,7 @@ import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/utils/text_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
+import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../providers/application/provider_service.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../application/chat_controller.dart';
@@ -205,6 +206,7 @@ class _UserMessageTile extends HookConsumerWidget {
     final tokens = context.tokens;
     final l10n = context.l10n;
     final blocks = decodeMessageBlocks(message.blocksJson);
+    final attachments = blocks.whereType<AttachmentBlock>().toList();
     final text = blocks.whereType<TextBlock>().map((b) => b.text).join('\n');
     final editController = useTextEditingController(text: text);
 
@@ -365,13 +367,28 @@ class _UserMessageTile extends HookConsumerWidget {
                                 ),
                               ],
                             )
-                          : Text(
-                              text,
-                              style: TextStyle(
-                                color: tokens.userBubbleText,
-                                fontSize: 15,
-                                height: 1.5,
-                              ),
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (attachments.isNotEmpty) ...[
+                                  MessageAttachmentGrid(
+                                    messageId: message.id,
+                                    blocks: attachments,
+                                  ),
+                                  if (text.isNotEmpty)
+                                    const SizedBox(height: 8),
+                                ],
+                                if (text.isNotEmpty)
+                                  Text(
+                                    text,
+                                    style: TextStyle(
+                                      color: tokens.userBubbleText,
+                                      fontSize: 15,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                              ],
                             ),
                     ),
                   ),

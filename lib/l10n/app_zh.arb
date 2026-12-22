@@ -130,5 +130,22 @@
   "codeCopied": "代码已复制",
   "messageDeleted": "消息已删除",
   "generationStopped": "已停止生成",
-  "tokensUsage": "输入 {prompt} · 输出 {completion}"
+  "tokensUsage": "输入 {prompt} · 输出 {completion}",
+  "attachFile": "添加附件",
+  "pickImageGallery": "从相册选择图片",
+  "takePhoto": "拍照",
+  "chooseFiles": "选择文档 / 代码文件",
+  "pasteImage": "粘贴剪贴板图片",
+  "dropFilesHint": "松开鼠标即可添加图片或文档附件",
+  "attachmentTooLarge": "文件体积超出上限（最大 20 MB）",
+  "clipboardNoImage": "剪贴板中未检测到图片",
+  "voiceRecordStart": "语音输入",
+  "voiceRecording": "正在录音，再次点击结束…",
+  "voiceTranscribing": "正在识别语音…",
+  "voiceNoCompatibleProvider": "语音转文字需要至少配置一个 OpenAI 兼容服务商。",
+  "exportMarkdown": "导出 Markdown",
+  "exportIncludeThinking": "包含思考过程",
+  "exportSuccess": "导出成功",
+  "documentPreviewTitle": "附件内容预览",
+  "noExtractedText": "该文件无可预览的文本内容。"
 }
