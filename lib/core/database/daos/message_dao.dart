@@ -1,0 +1,78 @@
+import 'package:drift/drift.dart';
+
+import '../app_database.dart';
+import '../tables/conversations_table.dart';
+import '../tables/messages_table.dart';
+
+part 'message_dao.g.dart';
+
+/// 对话消息数据访问对象（DAO）
+///
+/// 负责按会话按需加载与监听消息列表（不再全库一次性读入内存），
+/// 支持流式完成后的统一落库、单条删除以及“编辑后截断后续分支”操作。
+@DriftAccessor(tables: [Messages, Conversations])
+class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
+  MessageDao(super.db);
+
+  /// 按会话 ID 实时监听消息列表（按时间升序排列）
+  Stream<List<MessageEntity>> watchMessagesByConversation(
+    String conversationId,
+  ) {
+    return (select(messages)
+          ..where((t) => t.conversationId.equals(conversationId))
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+        .watch();
+  }
+
+  /// 一次性查询指定会话的全部消息（用于组装大模型上下文或导出会话）
+  Future<List<MessageEntity>> getMessagesByConversation(String conversationId) {
+    return (select(messages)
+          ..where((t) => t.conversationId.equals(conversationId))
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+        .get();
+  }
+
+  /// 按 ID 查询单条消息
+  Future<MessageEntity?> getMessageById(String id) {
+    return (select(messages)..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
+
+  /// 新增或更新消息，并在同一事务内刷新所属会话的 `updatedAt` 时间戳
+  Future<void> upsertMessage(MessagesCompanion entry) {
+    return transaction(() async {
+      await into(messages).insertOnConflictUpdate(entry);
+      if (entry.conversationId.present) {
+        await (update(conversations)
+              ..where((t) => t.id.equals(entry.conversationId.value)))
+            .write(ConversationsCompanion(updatedAt: Value(DateTime.now())));
+      }
+    });
+  }
+
+  /// 删除单条消息
+  Future<int> deleteMessage(String id) {
+    return (delete(messages)..where((t) => t.id.equals(id))).go();
+  }
+
+  /// 删除指定会话中在 [afterTime] 之后（严格大于）产生的所有消息
+  ///
+  /// 用于“编辑历史用户消息并重新生成回复”场景，清理旧分支的后续消息。
+  Future<int> deleteMessagesAfter({
+    required String conversationId,
+    required DateTime afterTime,
+  }) {
+    return (delete(messages)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.createdAt.isBiggerThanValue(afterTime),
+        ))
+        .go();
+  }
+
+  /// 清空指定会话下的全部消息（保留会话壳子）
+  Future<int> clearConversationMessages(String conversationId) {
+    return (delete(
+      messages,
+    )..where((t) => t.conversationId.equals(conversationId))).go();
+  }
+}

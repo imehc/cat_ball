@@ -1,0 +1,41 @@
+import 'package:drift/drift.dart';
+
+import '../app_database.dart';
+import '../tables/assistants_table.dart';
+
+part 'assistant_dao.g.dart';
+
+/// 助手预设数据访问对象（DAO）
+///
+/// 负责助手模板的响应式读取与增删改。
+@DriftAccessor(tables: [Assistants])
+class AssistantDao extends DatabaseAccessor<AppDatabase>
+    with _$AssistantDaoMixin {
+  AssistantDao(super.db);
+
+  /// 实时监听全部助手预设（按 `sortOrder` 升序、`createdAt` 升序）
+  Stream<List<AssistantEntity>> watchAllAssistants() {
+    return (select(assistants)..orderBy([
+          (t) => OrderingTerm.asc(t.sortOrder),
+          (t) => OrderingTerm.asc(t.createdAt),
+        ]))
+        .watch();
+  }
+
+  /// 按 ID 查询单个助手
+  Future<AssistantEntity?> getAssistantById(String id) {
+    return (select(
+      assistants,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
+
+  /// 新增或更新助手预设
+  Future<void> upsertAssistant(AssistantsCompanion entry) {
+    return into(assistants).insertOnConflictUpdate(entry);
+  }
+
+  /// 删除助手预设
+  Future<int> deleteAssistant(String id) {
+    return (delete(assistants)..where((t) => t.id.equals(id))).go();
+  }
+}
