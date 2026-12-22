@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../app/theme/app_breakpoints.dart';
@@ -72,21 +73,15 @@ class ConversationSidebar extends HookConsumerWidget {
             child: Row(
               children: [
                 Container(
-                  width: 28,
-                  height: 28,
+                  width: 30,
+                  height: 30,
+                  padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     color: tokens.accentSoft,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   alignment: Alignment.center,
-                  child: Text(
-                    '戈',
-                    style: TextStyle(
-                      color: tokens.accent,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                  child: SvgPicture.asset('assets/icon/gomao_logo.svg'),
                 ),
                 const SizedBox(width: 8),
                 Expanded(

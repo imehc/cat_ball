@@ -11,11 +11,14 @@ gen-launcher-icons-init:
 	# 生成图标配置文件
 	flutter pub run flutter_launcher_icons:generate
 gen-launcher-icons:
-	# 替换图标
-	flutter pub run flutter_launcher_icons
+	# 替换全平台应用图标（含夜间/着色/Android 自适应单色图标）
+	dart run flutter_launcher_icons
 gen-native-spalsh:
-	# 生成启动页
+	# 生成浅色与夜间原生启动页
 	dart run flutter_native_splash:create
+gen-brand-assets:
+	# 重新渲染 Gomao（戈矛）图标与启动页母图并同步全平台原生资源
+	swift scripts/generate_brand_assets.swift && dart run flutter_launcher_icons && dart run flutter_native_splash:create
 
 gen-android-signing-mac:
 	# mac生成应用签名

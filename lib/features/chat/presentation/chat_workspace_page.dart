@@ -2,6 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
@@ -491,25 +492,19 @@ class _WelcomeEmptyView extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 56,
-            height: 56,
+            width: 64,
+            height: 64,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: tokens.accent.withValues(alpha: 0.25),
                 width: 1,
               ),
             ),
             alignment: Alignment.center,
-            child: Text(
-              '戈',
-              style: TextStyle(
-                color: tokens.accent,
-                fontSize: 26,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+            child: SvgPicture.asset('assets/icon/gomao_logo.svg'),
           ),
           const SizedBox(height: 18),
           Text(

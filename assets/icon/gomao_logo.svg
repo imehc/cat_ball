@@ -1,0 +1,36 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- 矛尖左受光面 -->
+    <linearGradient id="spearLight" x1="256" y1="60" x2="185" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3FE6D5"/>
+      <stop offset="55%" stop-color="#14A394"/>
+      <stop offset="100%" stop-color="#0B6E64"/>
+    </linearGradient>
+    <!-- 矛尖右立面 -->
+    <linearGradient id="spearDark" x1="256" y1="60" x2="340" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14A394"/>
+      <stop offset="55%" stop-color="#0B6E64"/>
+      <stop offset="100%" stop-color="#06453F"/>
+    </linearGradient>
+    <!-- 戈锋横掠高光 -->
+    <linearGradient id="crossEdge" x1="88" y1="335" x2="424" y2="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B6E64"/>
+      <stop offset="52%" stop-color="#22C4B4"/>
+      <stop offset="100%" stop-color="#8DF5EA"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. 矛（Mao）上升双面枪尖（底缘收在戈刃上沿，轮廓零毛刺） -->
+  <path d="M256 58 L174 274 L256 238 Z" fill="url(#spearLight)"/>
+  <path d="M256 58 L330 248 L256 238 Z" fill="url(#spearDark)"/>
+
+  <!-- 2. 中轴下收束锋尾 -->
+  <path d="M256 286 L216 346 L256 452 Z" fill="url(#spearLight)"/>
+  <path d="M256 286 L296 346 L256 452 Z" fill="url(#spearDark)"/>
+
+  <!-- 3. 戈（Ge）斜向穿锋横刃 -->
+  <path d="M84 322 L242 248 L428 184 L362 268 L244 294 L118 358 Z" fill="url(#crossEdge)"/>
+
+  <!-- 4. 交汇核心 AI 四角星芒 -->
+  <path d="M256 226 C258 245 264 251 283 253 C264 255 258 261 256 280 C254 261 248 255 229 253 C248 251 254 245 256 226 Z" fill="#FFFFFF"/>
+</svg>
