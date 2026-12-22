@@ -51,11 +51,12 @@ class ChatWorkspacePage extends HookConsumerWidget {
       }
     }
 
-    void handleOpenSettings() {
+    void handleOpenSettings([String? section]) {
       if (!isExpanded) {
         drawerOpen.value = false;
       }
-      context.push('/settings');
+      final uri = section == null ? '/settings' : '/settings?section=$section';
+      context.push(uri);
     }
 
     void handleToggleSidebar() {
@@ -104,7 +105,7 @@ class ChatWorkspacePage extends HookConsumerWidget {
           isExpanded: isExpanded,
           onToggleSidebar: handleToggleSidebar,
           onNewChat: handleNewChat,
-          onOpenSettings: handleOpenSettings,
+          onOpenSettings: () => handleOpenSettings('providers'),
         ),
       ),
     );
