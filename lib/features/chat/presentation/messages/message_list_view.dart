@@ -449,6 +449,10 @@ class _AssistantMessageTile extends HookConsumerWidget {
     final blocks = decodeMessageBlocks(message.blocksJson);
 
     final thinkingBlocks = blocks.whereType<ThinkingBlock>().toList();
+    final toolCalls = blocks.whereType<ToolCallBlock>().toList();
+    final toolResults = {
+      for (final tr in blocks.whereType<ToolResultBlock>()) tr.callId: tr,
+    };
     final textContent = blocks
         .whereType<TextBlock>()
         .map((b) => b.text)
@@ -555,6 +559,10 @@ class _AssistantMessageTile extends HookConsumerWidget {
               autoCollapse: autoCollapse,
               durationMs: tb.durationMs ?? message.thinkingDurationMs,
             ),
+
+          // 工具调用与 MCP 返回结果可折叠卡片
+          for (final tc in toolCalls)
+            _ToolCallCard(call: tc, result: toolResults[tc.callId]),
 
           // Markdown 正文（含 LaTeX 与代码块一键复制）
           if (textContent.isNotEmpty) GomaoMarkdownBody(data: textContent),
@@ -710,6 +718,13 @@ class _StreamingAssistantTile extends ConsumerWidget {
             durationMs: streaming.thinkingDurationMs,
             thinkingStartedAt: streaming.thinkingStartedAt,
           ),
+        for (final tc in streaming.toolCalls)
+          _ToolCallCard(
+            call: tc,
+            result: streaming.toolResults
+                .where((r) => r.callId == tc.callId)
+                .firstOrNull,
+          ),
         if (streaming.contentText.isNotEmpty)
           GomaoMarkdownBody(data: streaming.contentText)
         else if (streaming.thinkingText.isEmpty)
@@ -738,6 +753,115 @@ class _StreamingAssistantTile extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 工具调用（Function Calling / MCP）入参与返回结果可折叠卡片
+class _ToolCallCard extends HookWidget {
+  const _ToolCallCard({required this.call, this.result});
+
+  final ToolCallBlock call;
+  final ToolResultBlock? result;
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = useState(false);
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+    final isError = result?.isError ?? false;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSecondary.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        border: Border.all(
+          color: isError
+              ? tokens.danger.withValues(alpha: 0.4)
+              : tokens.borderSubtle,
+          width: 0.7,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => expanded.value = !expanded.value,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              child: Row(
+                children: [
+                  if (result == null)
+                    const CupertinoActivityIndicator(radius: 6)
+                  else
+                    Icon(
+                      isError
+                          ? CupertinoIcons.exclamationmark_circle_fill
+                          : CupertinoIcons.wrench_fill,
+                      size: 13.5,
+                      color: isError ? tokens.danger : tokens.accent,
+                    ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      l10n.toolCallLabel(call.toolName),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    expanded.value
+                        ? CupertinoIcons.chevron_up
+                        : CupertinoIcons.chevron_down,
+                    size: 12,
+                    color: tokens.textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded.value)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    call.argumentsJson,
+                    style: TextStyle(
+                      color: tokens.textSecondary,
+                      fontSize: 11.5,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  if (result != null && result!.content.isNotEmpty) ...[
+                    Container(
+                      height: 0.5,
+                      margin: const EdgeInsets.symmetric(vertical: 6),
+                      color: tokens.border,
+                    ),
+                    Text(
+                      TextUtils.truncate(result!.content, 800),
+                      style: TextStyle(
+                        color: isError ? tokens.danger : tokens.textSecondary,
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

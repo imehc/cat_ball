@@ -253,6 +253,17 @@ class ChatComposer extends HookConsumerWidget {
       }
     }
 
+    Future<void> handleToggleWebSearch() async {
+      await ref
+          .read(chatControllerProvider.notifier)
+          .updateConversationSettings(
+            conversationId: activeConversation?.id,
+            parameters: currentParams.copyWith(
+              enableWebSearch: !currentParams.enableWebSearch,
+            ),
+          );
+    }
+
     Future<void> handleCycleThinkingEffort() async {
       final order = ThinkingEffort.values;
       final nextIndex =
@@ -451,6 +462,53 @@ class ChatComposer extends HookConsumerWidget {
                   ),
                   const SizedBox(width: 4),
                 ],
+                // 联网搜索开关胶囊（原生联网或外置 Tavily / SearXNG 通用生效）
+                GestureDetector(
+                  onTap: handleToggleWebSearch,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: currentParams.enableWebSearch
+                          ? tokens.accentSoft
+                          : tokens.surfaceSecondary,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                      border: Border.all(
+                        color: currentParams.enableWebSearch
+                            ? tokens.accent.withValues(alpha: 0.5)
+                            : tokens.borderSubtle,
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.globe,
+                          size: 13.5,
+                          color: currentParams.enableWebSearch
+                              ? tokens.accent
+                              : tokens.textSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          l10n.webSearchToggleLabel,
+                          style: TextStyle(
+                            color: currentParams.enableWebSearch
+                                ? tokens.accent
+                                : tokens.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
                 CupertinoButton(
                   padding: const EdgeInsets.all(6),
                   minimumSize: const Size(32, 32),

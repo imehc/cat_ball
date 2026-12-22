@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
@@ -14,6 +15,9 @@ import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
 import '../../attachments/application/file_processor.dart';
 import '../../providers/application/provider_service.dart';
+import '../../tools/application/mcp_client.dart';
+import '../../tools/application/web_search_service.dart';
+import '../../tools/domain/tool_configs.dart';
 import '../domain/conversation_parameters.dart';
 import '../domain/message_block.dart';
 import 'conversation_providers.dart';
@@ -40,6 +44,8 @@ class StreamingMessageState {
     this.thinkingText = '',
     this.thinkingSignature,
     this.contentText = '',
+    this.toolCalls = const [],
+    this.toolResults = const [],
     this.citations = const [],
     this.thinkingStartedAt,
     this.thinkingDurationMs,
@@ -55,6 +61,8 @@ class StreamingMessageState {
   final String thinkingText;
   final String? thinkingSignature;
   final String contentText;
+  final List<ToolCallBlock> toolCalls;
+  final List<ToolResultBlock> toolResults;
   final List<CitationBlock> citations;
   final DateTime? thinkingStartedAt;
   final int? thinkingDurationMs;
@@ -92,6 +100,8 @@ class StreamingMessageState {
     String? thinkingText,
     String? thinkingSignature,
     String? contentText,
+    List<ToolCallBlock>? toolCalls,
+    List<ToolResultBlock>? toolResults,
     List<CitationBlock>? citations,
     DateTime? thinkingStartedAt,
     int? thinkingDurationMs,
@@ -107,6 +117,8 @@ class StreamingMessageState {
       thinkingText: thinkingText ?? this.thinkingText,
       thinkingSignature: thinkingSignature ?? this.thinkingSignature,
       contentText: contentText ?? this.contentText,
+      toolCalls: toolCalls ?? this.toolCalls,
+      toolResults: toolResults ?? this.toolResults,
       citations: citations ?? this.citations,
       thinkingStartedAt: thinkingStartedAt ?? this.thinkingStartedAt,
       thinkingDurationMs: thinkingDurationMs ?? this.thinkingDurationMs,
@@ -606,17 +618,6 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         ? params.thinkingEffort
         : ThinkingEffort.off;
 
-    final request = LlmChatRequest(
-      modelId: model.modelId,
-      messages: llmMessages,
-      systemPrompt: systemPrompt,
-      temperature: params.temperature,
-      topP: params.topP,
-      maxOutputTokens: params.maxOutputTokens ?? model.maxOutputTokens,
-      thinkingEffort: effectiveEffort,
-      enableWebSearch: model.supportsWebSearch && params.enableWebSearch,
-    );
-
     final messageId = _uuid.v4();
     final startedAt = DateTime.now();
     final cancelToken = CancelToken();
@@ -636,76 +637,271 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final signatureBuf = StringBuffer();
     final citations = <CitationBlock>[];
     final seenCitationUrls = <String>{};
+    final allToolCalls = <ToolCallBlock>[];
+    final allToolResults = <ToolResultBlock>[];
 
     var finalStatus = 'completed';
     ErrorBlock? errorBlock;
 
     try {
-      final stream = ref
-          .read(llmProtocolRegistryProvider)
-          .streamChat(
-            config: runtimeConfig,
-            request: request,
-            cancelToken: cancelToken,
-          );
+      // 1. 联网搜索准备：若启用外置搜索源（Tavily / SearXNG），先检索并注入参考资料与引用来源
+      final searchConfig = ref.read(webSearchConfigProvider);
+      var effectiveSystemPrompt = systemPrompt;
+      var enableNativeSearch = false;
 
-      await for (final event in stream) {
-        switch (event) {
-          case ThinkingDeltaEvent(:final delta, :final signature):
-            if (delta.isNotEmpty) {
-              draft = draft.copyWith(
-                thinkingStartedAt: draft.thinkingStartedAt ?? DateTime.now(),
-              );
-              thinkingBuf.write(delta);
-            }
-            if (signature != null && signature.isNotEmpty) {
-              signatureBuf.write(signature);
-            }
-            draft = draft.copyWith(
-              thinkingText: thinkingBuf.toString(),
-              thinkingSignature: signatureBuf.isEmpty
-                  ? null
-                  : signatureBuf.toString(),
-            );
-            _setStreamingState(conversation.id, draft);
-
-          case ContentDeltaEvent(:final delta):
-            if (delta.isEmpty) continue;
-            final transitioned =
-                draft.thinkingStartedAt != null &&
-                draft.thinkingDurationMs == null;
-            if (transitioned) {
-              draft = draft.copyWith(
-                thinkingDurationMs: DateTime.now()
-                    .difference(draft.thinkingStartedAt!)
-                    .inMilliseconds,
-              );
-            }
-            contentBuf.write(delta);
-            draft = draft.copyWith(contentText: contentBuf.toString());
-            _setStreamingState(conversation.id, draft, immediate: transitioned);
-
-          case CitationEvent(:final title, :final url, :final snippet):
-            if (seenCitationUrls.add(url)) {
-              citations.add(
-                CitationBlock(title: title, url: url, snippet: snippet),
-              );
+      if (params.enableWebSearch) {
+        if (searchConfig.providerType == WebSearchProviderType.nativeOnly) {
+          enableNativeSearch = model.supportsWebSearch;
+        } else {
+          final lastUserText = llmMessages
+              .where((m) => m.role == 'user' && m.text.trim().isNotEmpty)
+              .lastOrNull
+              ?.text;
+          if (lastUserText != null) {
+            final searchKey = await ref
+                .read(webSearchConfigProvider.notifier)
+                .readApiKey();
+            final results = await ref
+                .read(webSearchServiceProvider)
+                .searchSafely(
+                  query: lastUserText,
+                  config: searchConfig,
+                  apiKey: searchKey,
+                  cancelToken: cancelToken,
+                );
+            if (results.isNotEmpty) {
+              for (final r in results) {
+                if (seenCitationUrls.add(r.url)) {
+                  citations.add(
+                    CitationBlock(
+                      title: r.title.isEmpty ? r.url : r.title,
+                      url: r.url,
+                      snippet: r.snippet.isEmpty ? null : r.snippet,
+                    ),
+                  );
+                }
+              }
               draft = draft.copyWith(citations: List.unmodifiable(citations));
-              _setStreamingState(conversation.id, draft);
-            }
+              _setStreamingState(conversation.id, draft, immediate: true);
 
-          case UsageEvent(:final promptTokens, :final completionTokens):
-            draft = draft.copyWith(
-              promptTokens: promptTokens ?? draft.promptTokens,
-              completionTokens: completionTokens ?? draft.completionTokens,
+              final searchContext = WebSearchService.formatAsPromptContext(
+                results,
+              );
+              effectiveSystemPrompt =
+                  (effectiveSystemPrompt == null ||
+                      effectiveSystemPrompt.isEmpty)
+                  ? searchContext
+                  : '$effectiveSystemPrompt\n\n$searchContext';
+            }
+          }
+        }
+      }
+
+      // 2. 发现已启用的 MCP 工具列表（仅当模型支持工具调用时透传）
+      final mcpServers = ref.read(mcpServersProvider);
+      var llmTools = const <LlmToolDefinition>[];
+      var toolServerMap = const <String, McpServerConfig>{};
+      if (model.supportsTools && mcpServers.any((s) => s.enabled)) {
+        final discovered = await ref
+            .read(mcpClientServiceProvider)
+            .discoverAllTools(mcpServers, cancelToken: cancelToken);
+        llmTools = discovered.tools
+            .map((t) => t.toLlmToolDefinition())
+            .toList();
+        toolServerMap = discovered.toolServerMap;
+      }
+
+      // 3. 流式推理 + MCP 多步工具调用循环（最多 5 轮防止死循环）
+      final workingMessages = List<LlmMessageInput>.from(llmMessages);
+      const maxToolSteps = 5;
+
+      for (var step = 0; step < maxToolSteps; step++) {
+        final request = LlmChatRequest(
+          modelId: model.modelId,
+          messages: workingMessages,
+          systemPrompt: effectiveSystemPrompt,
+          temperature: params.temperature,
+          topP: params.topP,
+          maxOutputTokens: params.maxOutputTokens ?? model.maxOutputTokens,
+          thinkingEffort: effectiveEffort,
+          enableWebSearch: enableNativeSearch,
+          tools: llmTools,
+        );
+
+        final stepToolBuilders = <int, _ToolCallAccumulator>{};
+        final stepTextBuf = StringBuffer();
+
+        final stream = ref
+            .read(llmProtocolRegistryProvider)
+            .streamChat(
+              config: runtimeConfig,
+              request: request,
+              cancelToken: cancelToken,
             );
 
-          case ToolCallDeltaEvent():
-            // 阶段 5 接入 Tool Execution Loop / MCP
-            break;
+        await for (final event in stream) {
+          switch (event) {
+            case ThinkingDeltaEvent(:final delta, :final signature):
+              if (delta.isNotEmpty) {
+                draft = draft.copyWith(
+                  thinkingStartedAt: draft.thinkingStartedAt ?? DateTime.now(),
+                );
+                thinkingBuf.write(delta);
+              }
+              if (signature != null && signature.isNotEmpty) {
+                signatureBuf.write(signature);
+              }
+              draft = draft.copyWith(
+                thinkingText: thinkingBuf.toString(),
+                thinkingSignature: signatureBuf.isEmpty
+                    ? null
+                    : signatureBuf.toString(),
+              );
+              _setStreamingState(conversation.id, draft);
 
-          case DoneEvent():
-            break;
+            case ContentDeltaEvent(:final delta):
+              if (delta.isEmpty) continue;
+              final transitioned =
+                  draft.thinkingStartedAt != null &&
+                  draft.thinkingDurationMs == null;
+              if (transitioned) {
+                draft = draft.copyWith(
+                  thinkingDurationMs: DateTime.now()
+                      .difference(draft.thinkingStartedAt!)
+                      .inMilliseconds,
+                );
+              }
+              stepTextBuf.write(delta);
+              contentBuf.write(delta);
+              draft = draft.copyWith(contentText: contentBuf.toString());
+              _setStreamingState(
+                conversation.id,
+                draft,
+                immediate: transitioned,
+              );
+
+            case CitationEvent(:final title, :final url, :final snippet):
+              if (seenCitationUrls.add(url)) {
+                citations.add(
+                  CitationBlock(title: title, url: url, snippet: snippet),
+                );
+                draft = draft.copyWith(citations: List.unmodifiable(citations));
+                _setStreamingState(conversation.id, draft);
+              }
+
+            case UsageEvent(:final promptTokens, :final completionTokens):
+              draft = draft.copyWith(
+                promptTokens: promptTokens ?? draft.promptTokens,
+                completionTokens: completionTokens ?? draft.completionTokens,
+              );
+
+            case ToolCallDeltaEvent(
+              :final index,
+              :final id,
+              :final name,
+              :final argumentsDelta,
+            ):
+              final acc = stepToolBuilders.putIfAbsent(
+                index,
+                () => _ToolCallAccumulator(),
+              );
+              if (id != null && id.isNotEmpty) acc.id = id;
+              if (name != null && name.isNotEmpty) acc.name = name;
+              if (argumentsDelta.isNotEmpty) {
+                acc.argumentsBuf.write(argumentsDelta);
+              }
+
+            case DoneEvent():
+              break;
+          }
+        }
+
+        // 若本轮没有工具调用（或无对应 MCP Server），则推理结束
+        if (stepToolBuilders.isEmpty || toolServerMap.isEmpty) {
+          break;
+        }
+
+        final sortedIndexes = stepToolBuilders.keys.toList()..sort();
+        final stepCalls = <ToolCallBlock>[];
+        for (final idx in sortedIndexes) {
+          final acc = stepToolBuilders[idx]!;
+          if (acc.name.isEmpty) continue;
+          stepCalls.add(
+            ToolCallBlock(
+              callId: acc.id.isEmpty ? _uuid.v4() : acc.id,
+              toolName: acc.name,
+              argumentsJson: acc.argumentsBuf.isEmpty
+                  ? '{}'
+                  : acc.argumentsBuf.toString(),
+            ),
+          );
+        }
+        if (stepCalls.isEmpty) break;
+
+        allToolCalls.addAll(stepCalls);
+        draft = draft.copyWith(toolCalls: List.unmodifiable(allToolCalls));
+        _setStreamingState(conversation.id, draft, immediate: true);
+
+        // 将本轮 assistant 工具调用追加进上下文
+        workingMessages.add(
+          LlmMessageInput(
+            role: 'assistant',
+            text: stepTextBuf.toString(),
+            toolCalls: [
+              for (final tc in stepCalls)
+                LlmToolCallInput(
+                  id: tc.callId,
+                  name: tc.toolName,
+                  argumentsJson: tc.argumentsJson,
+                ),
+            ],
+          ),
+        );
+
+        // 逐个执行 MCP 工具并将结果回填至上下文
+        final mcpClient = ref.read(mcpClientServiceProvider);
+        for (final tc in stepCalls) {
+          final server = toolServerMap[tc.toolName];
+          McpToolExecutionResult execResult;
+          if (server == null) {
+            execResult = McpToolExecutionResult(
+              content: '未找到工具 ${tc.toolName} 对应的 MCP Server',
+              isError: true,
+            );
+          } else {
+            Map<String, dynamic> parsedArgs = const {};
+            try {
+              final decoded = jsonDecode(tc.argumentsJson);
+              if (decoded is Map<String, dynamic>) parsedArgs = decoded;
+            } catch (_) {}
+            execResult = await mcpClient.callTool(
+              server: server,
+              toolName: tc.toolName,
+              arguments: parsedArgs,
+              cancelToken: cancelToken,
+            );
+          }
+
+          final resultBlock = ToolResultBlock(
+            callId: tc.callId,
+            toolName: tc.toolName,
+            content: execResult.content,
+            isError: execResult.isError,
+          );
+          allToolResults.add(resultBlock);
+          draft = draft.copyWith(
+            toolResults: List.unmodifiable(allToolResults),
+          );
+          _setStreamingState(conversation.id, draft, immediate: true);
+
+          workingMessages.add(
+            LlmMessageInput(
+              role: 'tool',
+              text: execResult.content,
+              toolCallId: tc.callId,
+              toolName: tc.toolName,
+            ),
+          );
         }
       }
     } on LlmException catch (err) {
@@ -742,6 +938,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             durationMs: finalThinkingMs,
             signature: signatureBuf.isEmpty ? null : signatureBuf.toString(),
           ),
+        ...allToolCalls,
+        ...allToolResults,
         if (contentBuf.isNotEmpty) TextBlock(text: contentBuf.toString()),
         ...citations,
         ?errorBlock,
@@ -938,6 +1136,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       AppLogger.debug('自动生成会话标题已跳过: $err');
     }
   }
+}
+
+/// 用于在单轮流式响应中按 index 拼接分片到达的工具调用名称与参数 JSON
+class _ToolCallAccumulator {
+  String id = '';
+  String name = '';
+  final StringBuffer argumentsBuf = StringBuffer();
 }
 
 /// 全局对话流式控制器 Provider

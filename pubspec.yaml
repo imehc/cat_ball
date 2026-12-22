@@ -62,6 +62,7 @@ dependencies:
   mime: ^2.1.0
   image: ^4.13.1
   pasteboard: ^0.6.2
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

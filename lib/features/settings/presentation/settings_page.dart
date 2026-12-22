@@ -7,12 +7,18 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../../../app/theme/app_breakpoints.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/app_tokens.dart';
+import '../../../core/database/database_providers.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../../assistants/presentation/assistants_settings_view.dart';
 import '../../providers/presentation/providers_settings_view.dart';
+import '../../tools/presentation/tools_settings_view.dart';
+import '../../update/application/app_update_service.dart';
+import '../../update/domain/app_update_info.dart';
+import '../../update/presentation/update_dialog.dart';
 import '../domain/app_settings.dart';
+import 'data_sync_settings_view.dart';
 
 /// 设置中心分组枚举
 enum SettingsSection { general, providers, assistants, tools, data, about }
@@ -314,21 +320,12 @@ class _SettingsSectionContent extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
     return switch (section) {
       SettingsSection.general => const _GeneralSettingsPanel(),
       SettingsSection.providers => const ProvidersSettingsView(),
       SettingsSection.assistants => const AssistantsSettingsView(),
-      SettingsSection.tools => _UpcomingSectionCard(
-        icon: CupertinoIcons.globe,
-        title: l10n.settingsGroupTools,
-        description: l10n.toolsComingSoonDesc,
-      ),
-      SettingsSection.data => _UpcomingSectionCard(
-        icon: CupertinoIcons.cloud,
-        title: l10n.settingsGroupData,
-        description: l10n.dataComingSoonDesc,
-      ),
+      SettingsSection.tools => const ToolsSettingsView(),
+      SettingsSection.data => const DataSyncSettingsView(),
       SettingsSection.about => const _AboutSettingsPanel(),
     };
   }
@@ -432,14 +429,20 @@ class _GeneralSettingsPanel extends ConsumerWidget {
   }
 }
 
-/// 关于 Gomao（戈矛）与检查更新面板
-class _AboutSettingsPanel extends HookWidget {
+/// 关于 Gomao（戈矛）与桌面端/安卓应用内更新面板
+class _AboutSettingsPanel extends HookConsumerWidget {
   const _AboutSettingsPanel();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final l10n = context.l10n;
+    final prefs = ref.watch(preferencesStorageProvider);
+    final updateState = ref.watch(appUpdateControllerProvider);
+    final mirrorCtrl = useTextEditingController(
+      text: prefs.updateMirrorUrl ?? '',
+    );
+
     final versionFuture = useMemoized(() async {
       try {
         final info = await PackageInfo.fromPlatform();
@@ -449,6 +452,30 @@ class _AboutSettingsPanel extends HookWidget {
       }
     });
     final versionSnap = useFuture(versionFuture);
+
+    Future<void> handleCheckUpdate() async {
+      await prefs.setUpdateMirrorUrl(mirrorCtrl.text);
+      final info = await ref.read(appUpdateControllerProvider.notifier).check();
+      if (!context.mounted) return;
+      final latestState = ref.read(appUpdateControllerProvider);
+      if (latestState.status == UpdateStatus.error) {
+        GomaoToast.show(
+          context,
+          latestState.errorMessage ?? '检查更新失败',
+          isError: true,
+        );
+      } else if (info != null && info.hasUpdate) {
+        await showAppUpdateDialog(context);
+      } else if (info != null) {
+        GomaoToast.show(
+          context,
+          l10n.updateUpToDate(info.currentVersion.toString()),
+          icon: CupertinoIcons.checkmark_circle_fill,
+        );
+      }
+    }
+
+    final isChecking = updateState.status == UpdateStatus.checking;
 
     return _SettingsCard(
       title: '${l10n.appName} · Gomao',
@@ -481,19 +508,38 @@ class _AboutSettingsPanel extends HookWidget {
               ),
             ],
           ),
+          const SizedBox(height: 14),
+          Text(
+            l10n.updateMirrorLabel,
+            style: TextStyle(
+              color: tokens.textSecondary,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          CupertinoTextField(
+            controller: mirrorCtrl,
+            placeholder: l10n.updateMirrorHint,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            onSubmitted: (v) => prefs.setUpdateMirrorUrl(v),
+          ),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: CupertinoButton.tinted(
               borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-              onPressed: () {
-                GomaoToast.show(
-                  context,
-                  l10n.updatesComingSoonDesc,
-                  icon: CupertinoIcons.arrow_down_circle,
-                );
-              },
-              child: Text(l10n.checkForUpdates),
+              onPressed: isChecking ? null : handleCheckUpdate,
+              child: isChecking
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CupertinoActivityIndicator(radius: 7),
+                        const SizedBox(width: 8),
+                        Text(l10n.updateChecking),
+                      ],
+                    )
+                  : Text(l10n.checkForUpdates),
             ),
           ),
         ],
@@ -588,67 +634,6 @@ class _SwitchRow extends StatelessWidget {
           onChanged: onChanged,
         ),
       ],
-    );
-  }
-}
-
-class _UpcomingSectionCard extends StatelessWidget {
-  const _UpcomingSectionCard({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
-
-  final IconData icon;
-  final String title;
-  final String description;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final l10n = context.l10n;
-    return _SettingsCard(
-      title: title,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: Icon(icon, size: 20, color: tokens.accent),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.comingSoon,
-                  style: TextStyle(
-                    color: tokens.accent,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: TextStyle(
-                    color: tokens.textSecondary,
-                    fontSize: 13.5,
-                    height: 1.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
