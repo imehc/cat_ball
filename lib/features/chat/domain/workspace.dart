@@ -1,32 +1,112 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/database_providers.dart';
 
 const _uuid = Uuid();
 
-/// 工作区实体（类似 ChatGPT Projects）
-///
-/// 将相关对话聚合在同一工作区下，并可配置工作区级默认系统提示词（指令）。
+/// 工作区实体（桌面端支持关联一个或多个本地文件夹，同时支持聚合相关对话与工作区指令）
 class ChatWorkspace {
   const ChatWorkspace({
     required this.id,
     required this.name,
+    this.directoryPaths = const [],
     this.instructions = '',
     required this.createdAt,
   });
 
   final String id;
   final String name;
+
+  /// 桌面端关联的本地文件夹绝对路径列表（首项为默认主目录；移动端或纯虚拟工作区为空）
+  final List<String> directoryPaths;
   final String instructions;
   final DateTime createdAt;
 
-  ChatWorkspace copyWith({String? name, String? instructions}) {
+  /// 兼容旧单目录读取：返回主目录路径（若未关联目录则为 `null`）
+  String? get directoryPath =>
+      directoryPaths.isEmpty ? null : directoryPaths.first;
+
+  /// 是否已关联至少一个本地文件夹
+  bool get hasDirectory => directoryPaths.isNotEmpty;
+
+  /// 已关联文件夹数量
+  int get directoryCount => directoryPaths.length;
+
+  /// 主目录的紧凑展示路径（在 macOS/Linux 下将用户主目录折叠为 `~`）
+  String? get displayDirectory =>
+      directoryPath == null ? null : formatDisplayDirectory(directoryPath!);
+
+  /// 所有关联目录的紧凑展示路径列表
+  List<String> get displayDirectories => [
+    for (final dir in directoryPaths) formatDisplayDirectory(dir),
+  ];
+
+  /// 格式化单个路径用于 UI 紧凑展示
+  static String formatDisplayDirectory(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      final home = Platform.environment['HOME'];
+      if (home != null && home.isNotEmpty && trimmed.startsWith(home)) {
+        return '~${trimmed.substring(home.length)}';
+      }
+    } catch (_) {}
+    return trimmed;
+  }
+
+  /// 提取路径末级文件夹名（用于芯片和下拉菜单展示）
+  static String folderDisplayName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final base = p.basename(trimmed);
+    return base.isEmpty ? trimmed : base;
+  }
+
+  /// 规范化并去重目录路径列表
+  static List<String> normalizeDirectories(Iterable<String> rawPaths) {
+    final result = <String>[];
+    final seen = <String>{};
+    for (final raw in rawPaths) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final normalized = p.normalize(trimmed);
+      if (seen.add(normalized)) {
+        result.add(trimmed);
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  ChatWorkspace copyWith({
+    String? name,
+    List<String>? directoryPaths,
+    String? directoryPath,
+    bool clearDirectoryPath = false,
+    String? instructions,
+  }) {
+    List<String> nextDirs;
+    if (clearDirectoryPath) {
+      nextDirs = const [];
+    } else if (directoryPaths != null) {
+      nextDirs = normalizeDirectories(directoryPaths);
+    } else if (directoryPath != null) {
+      final trimmed = directoryPath.trim();
+      nextDirs = trimmed.isEmpty
+          ? const []
+          : normalizeDirectories([trimmed, ...this.directoryPaths.skip(1)]);
+    } else {
+      nextDirs = this.directoryPaths;
+    }
+
     return ChatWorkspace(
       id: id,
       name: name ?? this.name,
+      directoryPaths: nextDirs,
       instructions: instructions ?? this.instructions,
       createdAt: createdAt,
     );
@@ -35,20 +115,89 @@ class ChatWorkspace {
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
+    if (directoryPaths.isNotEmpty) 'directoryPaths': directoryPaths,
+    if (directoryPath != null) 'directoryPath': directoryPath,
     'instructions': instructions,
     'createdAt': createdAt.toIso8601String(),
   };
 
   factory ChatWorkspace.fromJson(Map<String, dynamic> json) {
+    final parsedDirs = <String>[];
+    final rawList = json['directoryPaths'];
+    if (rawList is List) {
+      for (final item in rawList) {
+        if (item is String && item.trim().isNotEmpty) {
+          parsedDirs.add(item.trim());
+        }
+      }
+    }
+    if (parsedDirs.isEmpty) {
+      final legacyDir = (json['directoryPath'] as String?)?.trim();
+      if (legacyDir != null && legacyDir.isNotEmpty) {
+        parsedDirs.add(legacyDir);
+      }
+    }
+
     return ChatWorkspace(
       id: json['id'] as String? ?? _uuid.v4(),
       name: json['name'] as String? ?? '',
+      directoryPaths: normalizeDirectories(parsedDirs),
       instructions: json['instructions'] as String? ?? '',
       createdAt:
           DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
     );
   }
+}
+
+/// 轻量读取本地目录所在 Git 仓库的当前分支名（直接解析 `.git/HEAD`，无需拉起子进程）
+Future<String?> readGitBranchForDirectory(String? directoryPath) async {
+  final trimmed = directoryPath?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  try {
+    var current = Directory(trimmed);
+    if (!await current.exists()) return null;
+
+    for (var depth = 0; depth < 8; depth++) {
+      final dotGitPath = p.join(current.path, '.git');
+      File? headFile;
+      final dotGitDir = Directory(dotGitPath);
+      if (await dotGitDir.exists()) {
+        headFile = File(p.join(dotGitPath, 'HEAD'));
+      } else {
+        final dotGitFile = File(dotGitPath);
+        if (await dotGitFile.exists()) {
+          final pointer = (await dotGitFile.readAsString()).trim();
+          const prefix = 'gitdir:';
+          if (pointer.startsWith(prefix)) {
+            final target = pointer.substring(prefix.length).trim();
+            final resolved = p.isAbsolute(target)
+                ? target
+                : p.normalize(p.join(current.path, target));
+            headFile = File(p.join(resolved, 'HEAD'));
+          }
+        }
+      }
+
+      if (headFile != null && await headFile.exists()) {
+        final head = (await headFile.readAsString()).trim();
+        const refPrefix = 'ref: refs/heads/';
+        if (head.startsWith(refPrefix)) {
+          final branch = head.substring(refPrefix.length).trim();
+          return branch.isEmpty ? null : branch;
+        }
+        if (head.length >= 7) {
+          return head.substring(0, 7);
+        }
+        return null;
+      }
+
+      final parent = current.parent;
+      if (parent.path == current.path) break;
+      current = parent;
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// 工作区列表状态管理（持久化于 SharedPreferences，关联 `conversations.folderName`）
@@ -76,11 +225,19 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
   /// 创建新工作区并返回实例
   Future<ChatWorkspace> create({
     required String name,
+    List<String> directoryPaths = const [],
+    String? directoryPath,
     String instructions = '',
   }) async {
+    final mergedDirs = ChatWorkspace.normalizeDirectories([
+      ...directoryPaths,
+      if (directoryPath != null && directoryPath.trim().isNotEmpty)
+        directoryPath.trim(),
+    ]);
     final ws = ChatWorkspace(
       id: _uuid.v4(),
       name: name.trim(),
+      directoryPaths: mergedDirs,
       instructions: instructions.trim(),
       createdAt: DateTime.now(),
     );
@@ -90,7 +247,7 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
     return ws;
   }
 
-  /// 更新已有工作区名称或指令
+  /// 更新已有工作区名称、绑定文件夹列表或指令
   Future<void> update(ChatWorkspace updated) async {
     final next = [
       for (final item in state)
@@ -98,6 +255,48 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
     ];
     state = next;
     await _persist(next);
+  }
+
+  /// 为指定工作区追加一个关联本地文件夹（自动去重）
+  Future<void> addDirectory(String workspaceId, String directoryPath) async {
+    final trimmed = directoryPath.trim();
+    if (trimmed.isEmpty) return;
+    final target = state.where((w) => w.id == workspaceId).firstOrNull;
+    if (target == null) return;
+    final nextDirs = ChatWorkspace.normalizeDirectories([
+      ...target.directoryPaths,
+      trimmed,
+    ]);
+    await update(target.copyWith(directoryPaths: nextDirs));
+  }
+
+  /// 从指定工作区移除一个关联本地文件夹
+  Future<void> removeDirectory(String workspaceId, String directoryPath) async {
+    final target = state.where((w) => w.id == workspaceId).firstOrNull;
+    if (target == null) return;
+    final normalizedTarget = p.normalize(directoryPath.trim());
+    final nextDirs = target.directoryPaths
+        .where((d) => p.normalize(d) != normalizedTarget)
+        .toList();
+    await update(target.copyWith(directoryPaths: nextDirs));
+  }
+
+  /// 将指定已关联文件夹设为工作区默认主目录
+  Future<void> setPrimaryDirectory(
+    String workspaceId,
+    String directoryPath,
+  ) async {
+    final target = state.where((w) => w.id == workspaceId).firstOrNull;
+    if (target == null) return;
+    final normalizedTarget = p.normalize(directoryPath.trim());
+    final matched = target.directoryPaths
+        .where((d) => p.normalize(d) == normalizedTarget)
+        .firstOrNull;
+    if (matched == null) return;
+    final rest = target.directoryPaths
+        .where((d) => p.normalize(d) != normalizedTarget)
+        .toList();
+    await update(target.copyWith(directoryPaths: [matched, ...rest]));
   }
 
   /// 删除工作区（保留其下历史对话，仅清空关联的 `folderName`）

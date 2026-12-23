@@ -1,10 +1,13 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../core/database/app_database.dart';
@@ -20,22 +23,27 @@ import '../../../tools/domain/tool_configs.dart';
 import '../../application/chat_controller.dart';
 import '../../application/voice_and_export_service.dart';
 import '../../domain/conversation_parameters.dart';
+import '../../domain/workspace.dart';
+import '../sidebar/conversation_sidebar.dart';
 import 'conversation_settings_dialog.dart';
 
-/// 现代多行复合对话输入面板（参考 WorkBuddy 操作栏布局）
+/// 现代多行复合对话输入面板
 ///
-/// - **仅输入框区域接收桌面拖拽文件**，拖拽时仅高亮输入卡片本身，不遮挡侧边栏与聊天流；
-/// - **输入卡片内状态标签**：选择「仅回答 / 计划模式」或显式勾选 Skill 时，在输入区顶部以不同视觉状态呈现；
-/// - **底部操作栏**：左侧 `+` 悬浮菜单（添加文件 / 模式 / 技能 / MCP）、权限模式选择器（请求批准 / 帮我批准 / 完全访问权限）、
-///   MCP 状态指示、原生联网开关；右侧上下文用量圆环、模型快捷选择、语音与发送/停止按钮。
+/// - **内联工具权限审批条**：桌面端直接在输入框上方展示 `拒绝 / 本会话始终允许 / 允许`；
+/// - **同行技能/模式标签**：选择技能或响应模式后直接与文本输入保持同行，不强行换行；
+/// - **底部操作栏**：左侧 `+` 多级级联菜单（附件 / 工作模式 / 技能 / MCP 开关）、
+///   规范贴边的权限模式下拉、纯图标 MCP 连接器与联网按钮；
+///   右侧上下文与用量圆环、桌面端锚点模型下拉框、语音、纯图标停止按钮与随时可连发的发送按钮。
 class ChatComposer extends HookConsumerWidget {
   const ChatComposer({
     super.key,
     required this.activeConversation,
     required this.activeModel,
     required this.isStreaming,
+    this.activeWorkspace,
     this.enableFileDrop = true,
     this.onPickModel,
+    this.onSelectWorkspace,
     this.onOpenProviderSettings,
     this.onOpenMcpSettings,
     this.autofocus = false,
@@ -44,8 +52,10 @@ class ChatComposer extends HookConsumerWidget {
   final ConversationEntity? activeConversation;
   final ModelConfigEntity? activeModel;
   final bool isStreaming;
+  final ChatWorkspace? activeWorkspace;
   final bool enableFileDrop;
-  final VoidCallback? onPickModel;
+  final void Function(GlobalKey? anchorKey)? onPickModel;
+  final ValueChanged<String>? onSelectWorkspace;
   final VoidCallback? onOpenProviderSettings;
   final VoidCallback? onOpenMcpSettings;
   final bool autofocus;
@@ -55,33 +65,129 @@ class ChatComposer extends HookConsumerWidget {
     final controller = useTextEditingController();
     final focusNode = useFocusNode();
     final plusButtonKey = useMemoized(GlobalKey.new);
+    final folderButtonKey = useMemoized(GlobalKey.new);
     final permButtonKey = useMemoized(GlobalKey.new);
     final mcpButtonKey = useMemoized(GlobalKey.new);
+    final contextRingKey = useMemoized(GlobalKey.new);
+    final modelButtonKey = useMemoized(GlobalKey.new);
 
     final hasText = useState(false);
     final isRecording = useState(false);
     final isTranscribing = useState(false);
     final isDraggingOverComposer = useState(false);
     final isPlusMenuOpen = useState(false);
+    final gitBranch = useState<String?>(null);
+
+    // `/` 技能与指令、`@` 文件上下文快捷浮层状态
+    final composerLayerLink = useMemoized(LayerLink.new);
+    final activeTrigger = useState<_ComposerTriggerMatch?>(null);
+    final dismissedTriggerSpan = useRef<String?>(null);
+    final quickSelectedIndex = useState(0);
+    final workspaceFiles = useState<List<_WorkspaceFileEntry>>(const []);
+    final indexedWorkspaceKey = useRef<String?>(null);
+    final quickOverlayEntry = useRef<OverlayEntry?>(null);
 
     final settings = ref.watch(appSettingsProvider);
     final draft = ref.watch(chatDraftProvider);
     final pendingAttachments = ref.watch(pendingAttachmentsProvider);
     final mcpServers = ref.watch(mcpServersProvider);
     final allSkills = ref.watch(skillsProvider);
+    final allWorkspaces = ref.watch(workspacesProvider);
     final tokens = context.tokens;
     final l10n = context.l10n;
 
+    final primaryDir = activeWorkspace?.directoryPath;
+
+    // 异步读取主目录所在 Git 分支名（直接读 .git/HEAD，极轻量无阻塞）
+    useEffect(() {
+      if (!PlatformUtils.isDesktop || primaryDir == null || primaryDir.isEmpty) {
+        gitBranch.value = null;
+        return null;
+      }
+      var cancelled = false;
+      readGitBranchForDirectory(primaryDir).then((branch) {
+        if (!cancelled) {
+          gitBranch.value = branch;
+        }
+      });
+      return () {
+        cancelled = true;
+      };
+    }, [primaryDir]);
+
     final convId = activeConversation?.id;
+    final pendingApproval = convId == null
+        ? null
+        : ref.watch(pendingToolApprovalProvider)[convId];
     final messages = convId == null
         ? const <MessageEntity>[]
         : (ref.watch(conversationMessagesProvider(convId)).value ??
               const <MessageEntity>[]);
 
+    // 告知控制器当前前端已挂载内联审批卡片（统一通过 microtask 延迟状态变更，避免在 build/dispose 期触发 Riverpod 警告）
+    useEffect(() {
+      final notifier = ref.read(inlineApprovalUiAttachedProvider.notifier);
+      Future.microtask(notifier.attach);
+      return () {
+        Future.microtask(notifier.detach);
+      };
+    }, const []);
+
+    final workspaceDirsKey = (activeWorkspace?.directoryPaths ?? const []).join(
+      '\n',
+    );
+
+    // 当 `@` 触发且当前工作区绑定了本地文件夹时，异步索引工作区文件供快速筛选
+    useEffect(() {
+      if (workspaceDirsKey != indexedWorkspaceKey.value) {
+        indexedWorkspaceKey.value = null;
+        workspaceFiles.value = const [];
+      }
+      if (!PlatformUtils.isDesktop ||
+          activeTrigger.value?.kind != _ComposerTriggerKind.at ||
+          workspaceDirsKey.isEmpty ||
+          indexedWorkspaceKey.value == workspaceDirsKey) {
+        return null;
+      }
+      var cancelled = false;
+      final dirs = List<String>.from(activeWorkspace!.directoryPaths);
+      _indexWorkspaceFiles(dirs).then((entries) {
+        if (!cancelled) {
+          indexedWorkspaceKey.value = workspaceDirsKey;
+          workspaceFiles.value = entries;
+        }
+      });
+      return () {
+        cancelled = true;
+      };
+    }, [activeTrigger.value?.kind, workspaceDirsKey]);
+
     useEffect(() {
       void listener() {
         final next = controller.text.trim().isNotEmpty;
         if (hasText.value != next) hasText.value = next;
+
+        final detected = _detectComposerTrigger(
+          controller.text,
+          controller.selection,
+        );
+        if (detected == null) {
+          dismissedTriggerSpan.value = null;
+          if (activeTrigger.value != null) {
+            activeTrigger.value = null;
+            quickSelectedIndex.value = 0;
+          }
+          return;
+        }
+        final spanKey = '${detected.kind.name}:${detected.start}:${detected.query}';
+        if (dismissedTriggerSpan.value == spanKey) {
+          if (activeTrigger.value != null) activeTrigger.value = null;
+          return;
+        }
+        if (activeTrigger.value != detected) {
+          activeTrigger.value = detected;
+          quickSelectedIndex.value = 0;
+        }
       }
 
       controller.addListener(listener);
@@ -135,15 +241,34 @@ class ChatComposer extends HookConsumerWidget {
       }
     }
 
-    Future<void> handlePasteImage({bool showEmptyToast = false}) async {
-      final image = await ref
-          .read(attachmentPickerServiceProvider)
-          .readClipboardImage();
-      if (image != null) {
-        ref.read(pendingAttachmentsProvider.notifier).addAll([image]);
-      } else if (showEmptyToast && context.mounted) {
-        GomaoToast.show(context, l10n.clipboardNoImage);
+    Future<void> handleSmartPaste() async {
+      final picker = ref.read(attachmentPickerServiceProvider);
+      final imageRes = await picker.readClipboardImages();
+      if (imageRes.attachments.isNotEmpty || imageRes.skippedTooLarge > 0) {
+        applyPickResult(imageRes);
+        return;
       }
+      final clipText = await Clipboard.getData(Clipboard.kTextPlain);
+      final pasted = clipText?.text;
+      if (pasted == null || pasted.isEmpty) return;
+
+      final value = controller.value;
+      final selection = value.selection;
+      if (!selection.isValid) {
+        final nextText = '${value.text}$pasted';
+        controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextText.length),
+        );
+        return;
+      }
+      final start = selection.start.clamp(0, value.text.length);
+      final end = selection.end.clamp(0, value.text.length);
+      final nextText = value.text.replaceRange(start, end, pasted);
+      controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: start + pasted.length),
+      );
     }
 
     Future<void> handlePickFilesDirect() async {
@@ -187,49 +312,84 @@ class ChatComposer extends HookConsumerWidget {
       );
     }
 
-    Future<void> handleOpenModePicker() async {
-      final picked = await showDesktopPopupMenu<ChatResponseMode>(
-        context: context,
-        anchorKey: plusButtonKey,
-        minWidth: 210,
-        items: [
-          DesktopMenuItem(
-            value: ChatResponseMode.normal,
-            label: l10n.modeNormalTitle,
-            icon: CupertinoIcons.chat_bubble_2,
-            isSelected: currentParams.responseMode == ChatResponseMode.normal,
-          ),
-          DesktopMenuItem(
-            value: ChatResponseMode.answerOnly,
-            label: l10n.modeAnswerOnlyTitle,
-            icon: CupertinoIcons.bolt,
-            isSelected:
-                currentParams.responseMode == ChatResponseMode.answerOnly,
-          ),
-          DesktopMenuItem(
-            value: ChatResponseMode.plan,
-            label: l10n.modePlanTitle,
-            icon: CupertinoIcons.list_bullet_below_rectangle,
-            isSelected: currentParams.responseMode == ChatResponseMode.plan,
-          ),
-        ],
-      );
-      if (picked != null) {
-        await saveParams(currentParams.copyWith(responseMode: picked));
+    Future<void> handleToggleMcpServer(String id) async {
+      final target = mcpServers.where((s) => s.id == id).firstOrNull;
+      if (target != null) {
+        await ref
+            .read(mcpServersProvider.notifier)
+            .toggleEnabled(target.id, !target.enabled);
       }
     }
 
-    Future<void> handleOpenSkillsPicker() async {
-      final enabledSkills = allSkills.where((s) => s.enabled).toList();
-      if (enabledSkills.isEmpty) {
-        onOpenMcpSettings?.call();
-        return;
-      }
+    Future<void> handleOpenMcpMenu() async {
       final picked = await showDesktopPopupMenu<String>(
         context: context,
-        anchorKey: plusButtonKey,
-        minWidth: 220,
+        anchorKey: mcpButtonKey,
+        preferAbove: true,
+        minWidth: 214,
         items: [
+          if (mcpServers.isEmpty)
+            DesktopMenuItem<String>(
+              label: l10n.noMcpServers,
+              enabled: false,
+            )
+          else
+            for (final s in mcpServers)
+              DesktopMenuItem<String>(
+                value: 'mcp_toggle:${s.id}',
+                label: s.name,
+                iconWidget: McpConnectorIcon(
+                  size: 14,
+                  color: s.enabled ? tokens.accent : tokens.textSecondary,
+                ),
+                isSelected: s.enabled,
+              ),
+        ],
+      );
+      if (picked == null) return;
+      if (picked.startsWith('mcp_toggle:')) {
+        await handleToggleMcpServer(picked.substring(11));
+      }
+    }
+
+    /// 左侧 `+` 多级级联下拉菜单（附件 / 工作模式 > / 技能 > / MCP 连接器 >）
+    Future<void> handleOpenPlusMenu() async {
+      if (!PlatformUtils.isDesktop && context.isCompactLayout) {
+        await handlePickFilesDirect();
+        return;
+      }
+      final enabledSkills = allSkills.where((s) => s.enabled).toList();
+      final modeChildren = <DesktopMenuItem<String>>[
+        DesktopMenuItem<String>(
+          value: 'mode:normal',
+          label: l10n.modeNormalTitle,
+          subtitle: l10n.modeNormalDesc,
+          icon: CupertinoIcons.chat_bubble_2,
+          isSelected: currentParams.responseMode == ChatResponseMode.normal,
+        ),
+        DesktopMenuItem<String>(
+          value: 'mode:answerOnly',
+          label: l10n.modeAnswerOnlyTitle,
+          subtitle: l10n.modeAnswerOnlyDesc,
+          icon: CupertinoIcons.bolt,
+          isSelected: currentParams.responseMode == ChatResponseMode.answerOnly,
+        ),
+        DesktopMenuItem<String>(
+          value: 'mode:plan',
+          label: l10n.modePlanTitle,
+          subtitle: l10n.modePlanDesc,
+          icon: CupertinoIcons.list_bullet_below_rectangle,
+          isSelected: currentParams.responseMode == ChatResponseMode.plan,
+        ),
+      ];
+
+      final skillChildren = <DesktopMenuItem<String>>[
+        if (enabledSkills.isEmpty)
+          DesktopMenuItem<String>(
+            label: l10n.noEnabledSkills,
+            enabled: false,
+          )
+        else
           for (final s in enabledSkills)
             DesktopMenuItem<String>(
               value: 'skill:${s.id}',
@@ -237,18 +397,90 @@ class ChatComposer extends HookConsumerWidget {
               icon: CupertinoIcons.sparkles,
               isSelected: currentParams.activeSkillIds.contains(s.id),
             ),
-          if (onOpenMcpSettings != null)
+        if (onOpenMcpSettings != null)
+          DesktopMenuItem<String>(
+            value: 'manage_skills',
+            label: l10n.manageSkills,
+            icon: CupertinoIcons.settings,
+            dividerBefore: true,
+          ),
+      ];
+
+      final mcpChildren = <DesktopMenuItem<String>>[
+        if (mcpServers.isEmpty)
+          DesktopMenuItem<String>(
+            label: l10n.noMcpServers,
+            enabled: false,
+          )
+        else
+          for (final s in mcpServers)
             DesktopMenuItem<String>(
-              value: 'manage',
-              label: l10n.skillsTitle,
-              icon: CupertinoIcons.settings,
-              dividerBefore: true,
+              value: 'mcp_toggle:${s.id}',
+              label: s.name,
+              iconWidget: McpConnectorIcon(
+                size: 14,
+                color: s.enabled ? tokens.accent : tokens.textSecondary,
+              ),
+              isSelected: s.enabled,
             ),
-        ],
-      );
-      if (picked == null) return;
-      if (picked == 'manage') {
-        onOpenMcpSettings?.call();
+      ];
+
+      isPlusMenuOpen.value = true;
+      String? picked;
+      try {
+        picked = await showDesktopPopupMenu<String>(
+          context: context,
+          anchorKey: plusButtonKey,
+          preferAbove: true,
+          minWidth: 196,
+          items: [
+            DesktopMenuItem<String>(
+              value: 'files',
+              label: l10n.attachFile,
+              icon: CupertinoIcons.paperclip,
+            ),
+            DesktopMenuItem<String>(
+              label: l10n.modeMenuLabel,
+              icon: CupertinoIcons.compass,
+              dividerBefore: true,
+              children: modeChildren,
+            ),
+            DesktopMenuItem<String>(
+              label: l10n.skillsMenuLabel,
+              icon: CupertinoIcons.sparkles,
+              children: skillChildren,
+            ),
+            DesktopMenuItem<String>(
+              label: l10n.connectorsMenuLabel,
+              iconWidget: McpConnectorIcon(
+                size: 14.5,
+                color: tokens.textPrimary,
+              ),
+              children: mcpChildren,
+            ),
+          ],
+        );
+      } finally {
+        if (context.mounted) isPlusMenuOpen.value = false;
+      }
+      if (!context.mounted || picked == null) return;
+      if (picked == 'files') {
+        await handlePickFilesDirect();
+      } else if (picked == 'mode:normal') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.normal),
+        );
+        focusNode.requestFocus();
+      } else if (picked == 'mode:answerOnly') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.answerOnly),
+        );
+        focusNode.requestFocus();
+      } else if (picked == 'mode:plan') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.plan),
+        );
+        focusNode.requestFocus();
       } else if (picked.startsWith('skill:')) {
         final id = picked.substring(6);
         final nextIds = List<String>.from(currentParams.activeSkillIds);
@@ -258,113 +490,193 @@ class ChatComposer extends HookConsumerWidget {
           nextIds.add(id);
         }
         await saveParams(currentParams.copyWith(activeSkillIds: nextIds));
+        focusNode.requestFocus();
+      } else if (picked.startsWith('mcp_toggle:')) {
+        await handleToggleMcpServer(picked.substring(11));
+      } else if (picked == 'manage_skills') {
+        onOpenMcpSettings?.call();
       }
     }
 
-    Future<void> handleOpenMcpMenu({GlobalKey? anchor}) async {
-      if (mcpServers.isEmpty) {
-        onOpenMcpSettings?.call();
+    /// 底部栏文件夹 / 工作区下拉菜单（工作区内支持关联和管理多个本地文件夹，全局态支持快捷切换或新建工作区）
+    Future<void> handleOpenFolderMenu() async {
+      final ws = activeWorkspace;
+      if (ws != null) {
+        final dirs = ws.directoryPaths;
+        final items = <DesktopMenuItem<String>>[
+          for (var i = 0; i < dirs.length; i++)
+            DesktopMenuItem<String>(
+              label: ChatWorkspace.folderDisplayName(dirs[i]),
+              subtitle: ChatWorkspace.formatDisplayDirectory(dirs[i]),
+              icon: CupertinoIcons.folder_fill,
+              isSelected: i == 0,
+              children: [
+                if (i > 0)
+                  DesktopMenuItem<String>(
+                    value: 'primary:$i',
+                    label: l10n.setPrimaryFolder,
+                    icon: CupertinoIcons.star,
+                  ),
+                DesktopMenuItem<String>(
+                  value: 'reveal:$i',
+                  label: l10n.revealInFileManager,
+                  icon: CupertinoIcons.folder_open,
+                ),
+                DesktopMenuItem<String>(
+                  value: 'remove:$i',
+                  label: l10n.clearFolder,
+                  icon: CupertinoIcons.trash,
+                  isDestructive: true,
+                  dividerBefore: true,
+                ),
+              ],
+            ),
+          DesktopMenuItem<String>(
+            value: 'add_folder',
+            label: l10n.addFolder,
+            icon: CupertinoIcons.folder_badge_plus,
+            dividerBefore: dirs.isNotEmpty,
+          ),
+          DesktopMenuItem<String>(
+            value: 'edit_workspace',
+            label: l10n.editWorkspace,
+            icon: CupertinoIcons.pencil,
+          ),
+        ];
+
+        final picked = await showDesktopPopupMenu<String>(
+          context: context,
+          anchorKey: folderButtonKey,
+          preferAbove: true,
+          minWidth: 260,
+          maxWidth: 320,
+          items: items,
+        );
+        if (!context.mounted || picked == null) return;
+        if (picked == 'add_folder') {
+          final pickedUri = await FilePicker.pickDirectory(
+            dialogTitle: l10n.workspaceFolderLabel,
+            initialDirectory: dirs.isNotEmpty ? dirs.last : null,
+          );
+          if (pickedUri == null) return;
+          final path = pickedUri.scheme == 'file'
+              ? pickedUri.toFilePath()
+              : pickedUri.path;
+          if (path.trim().isNotEmpty) {
+            await ref
+                .read(workspacesProvider.notifier)
+                .addDirectory(ws.id, path.trim());
+          }
+        } else if (picked == 'edit_workspace') {
+          await showWorkspaceEditorDialog(
+            context: context,
+            ref: ref,
+            existing: ws,
+          );
+        } else if (picked.startsWith('primary:')) {
+          final idx = int.tryParse(picked.substring(8));
+          if (idx != null && idx >= 0 && idx < dirs.length) {
+            await ref
+                .read(workspacesProvider.notifier)
+                .setPrimaryDirectory(ws.id, dirs[idx]);
+          }
+        } else if (picked.startsWith('reveal:')) {
+          final idx = int.tryParse(picked.substring(7));
+          if (idx != null && idx >= 0 && idx < dirs.length) {
+            await revealFolderInFileManager(dirs[idx]);
+          }
+        } else if (picked.startsWith('remove:')) {
+          final idx = int.tryParse(picked.substring(7));
+          if (idx != null && idx >= 0 && idx < dirs.length) {
+            await ref
+                .read(workspacesProvider.notifier)
+                .removeDirectory(ws.id, dirs[idx]);
+          }
+        }
         return;
       }
+
+      // 全局未选中工作区时：列出已有工作区快捷进入，或直接新建工作区
+      final items = <DesktopMenuItem<String>>[
+        for (final item in allWorkspaces)
+          DesktopMenuItem<String>(
+            value: 'select:${item.id}',
+            label: item.name,
+            subtitle: item.hasDirectory
+                ? item.displayDirectories.join(' · ')
+                : null,
+            icon: item.hasDirectory
+                ? CupertinoIcons.folder_fill
+                : CupertinoIcons.folder,
+          ),
+        DesktopMenuItem<String>(
+          value: 'new_workspace',
+          label: l10n.newWorkspace,
+          icon: CupertinoIcons.folder_badge_plus,
+          dividerBefore: allWorkspaces.isNotEmpty,
+        ),
+      ];
+
       final picked = await showDesktopPopupMenu<String>(
         context: context,
-        anchorKey: anchor ?? mcpButtonKey,
-        minWidth: 210,
-        items: [
-          for (final s in mcpServers)
-            DesktopMenuItem<String>(
-              value: 'toggle:${s.id}',
-              label: s.name,
-              icon: CupertinoIcons.link,
-              isSelected: s.enabled,
-            ),
-          if (onOpenMcpSettings != null)
-            DesktopMenuItem<String>(
-              value: 'manage',
-              label: l10n.mcpServersTitle,
-              icon: CupertinoIcons.settings,
-              dividerBefore: true,
-            ),
-        ],
+        anchorKey: folderButtonKey,
+        preferAbove: true,
+        minWidth: 230,
+        maxWidth: 300,
+        items: items,
       );
-      if (picked == null) return;
-      if (picked == 'manage') {
-        onOpenMcpSettings?.call();
-      } else if (picked.startsWith('toggle:')) {
-        final id = picked.substring(7);
-        final target = mcpServers.where((s) => s.id == id).firstOrNull;
-        if (target != null) {
-          await ref
-              .read(mcpServersProvider.notifier)
-              .toggleEnabled(target.id, !target.enabled);
-        }
-      }
-    }
-
-    Future<void> handleOpenPlusMenu() async {
-      if (!PlatformUtils.isDesktop && context.isCompactLayout) {
-        await handlePickFilesDirect();
-        return;
-      }
-      isPlusMenuOpen.value = true;
-      String? picked;
-      try {
-        picked = await showDesktopPopupMenu<String>(
-          context: context,
-          anchorKey: plusButtonKey,
-          minWidth: 196,
-          items: [
-            DesktopMenuItem(
-              value: 'files',
-              label: l10n.attachFile,
-              icon: CupertinoIcons.paperclip,
-            ),
-            DesktopMenuItem(
-              value: 'paste',
-              label: l10n.pasteImage,
-              icon: CupertinoIcons.photo,
-            ),
-            DesktopMenuItem(
-              value: 'mode',
-              label: l10n.modeMenuLabel,
-              icon: CupertinoIcons.compass,
-              dividerBefore: true,
-            ),
-            DesktopMenuItem(
-              value: 'skills',
-              label: l10n.skillsMenuLabel,
-              icon: CupertinoIcons.sparkles,
-            ),
-            DesktopMenuItem(
-              value: 'mcp',
-              label: l10n.connectorsMenuLabel,
-              icon: CupertinoIcons.link,
-            ),
-          ],
-        );
-      } finally {
-        if (context.mounted) isPlusMenuOpen.value = false;
-      }
       if (!context.mounted || picked == null) return;
-      switch (picked) {
-        case 'files':
-          await handlePickFilesDirect();
-        case 'paste':
-          await handlePasteImage(showEmptyToast: true);
-        case 'mode':
-          await handleOpenModePicker();
-        case 'skills':
-          await handleOpenSkillsPicker();
-        case 'mcp':
-          await handleOpenMcpMenu(anchor: plusButtonKey);
+      if (picked == 'new_workspace') {
+        final created = await showWorkspaceEditorDialog(
+          context: context,
+          ref: ref,
+        );
+        if (created != null) {
+          onSelectWorkspace?.call(created.id);
+        }
+      } else if (picked.startsWith('select:')) {
+        onSelectWorkspace?.call(picked.substring(7));
       }
     }
 
+    /// 规范贴边的权限模式下拉菜单（与按钮紧贴 6px，风格与其他下拉菜单完全一致）
     Future<void> handleOpenPermissionPopover() async {
-      final picked = await _showPermissionPopoverMenu(
+      final warningColor = context.isDark
+          ? const Color(0xFFF59E0B)
+          : const Color(0xFF9A3412);
+      final picked = await showDesktopPopupMenu<AgentPermissionMode>(
         context: context,
         anchorKey: permButtonKey,
-        current: currentParams.permissionMode,
+        preferAbove: true,
+        minWidth: 296,
+        maxWidth: 320,
+        items: [
+          DesktopMenuItem<AgentPermissionMode>(
+            value: AgentPermissionMode.askApproval,
+            label: l10n.permissionAskTitle,
+            subtitle: l10n.permissionAskSubtitle,
+            icon: CupertinoIcons.checkmark_shield,
+            isSelected:
+                currentParams.permissionMode == AgentPermissionMode.askApproval,
+          ),
+          DesktopMenuItem<AgentPermissionMode>(
+            value: AgentPermissionMode.autoSafe,
+            label: l10n.permissionSmartTitle,
+            subtitle: l10n.permissionSmartSubtitle,
+            icon: CupertinoIcons.wand_stars,
+            isSelected:
+                currentParams.permissionMode == AgentPermissionMode.autoSafe,
+          ),
+          DesktopMenuItem<AgentPermissionMode>(
+            value: AgentPermissionMode.fullAccess,
+            label: l10n.permissionFullTitle,
+            subtitle: l10n.permissionFullSubtitle,
+            icon: CupertinoIcons.exclamationmark_shield,
+            color: warningColor,
+            isSelected:
+                currentParams.permissionMode == AgentPermissionMode.fullAccess,
+          ),
+        ],
       );
       if (picked != null) {
         await saveParams(currentParams.copyWith(permissionMode: picked));
@@ -376,15 +688,18 @@ class ChatComposer extends HookConsumerWidget {
       final voice = ref.read(voiceTranscriptionServiceProvider);
 
       if (!isRecording.value) {
-        final started = await voice.startRecording();
-        if (started) {
-          isRecording.value = true;
+        try {
+          final started = await voice.startRecording();
+          if (started) {
+            isRecording.value = true;
+          }
+        } on LlmException catch (err) {
           if (context.mounted) {
-            GomaoToast.show(
-              context,
-              l10n.voiceRecording,
-              icon: CupertinoIcons.mic_fill,
-            );
+            GomaoToast.show(context, err.message, isError: true);
+          }
+        } catch (err) {
+          if (context.mounted) {
+            GomaoToast.show(context, '$err', isError: true);
           }
         }
         return;
@@ -419,7 +734,7 @@ class ChatComposer extends HookConsumerWidget {
 
     Future<void> handleSend() async {
       final text = controller.text.trim();
-      if ((text.isEmpty && pendingAttachments.isEmpty) || isStreaming) return;
+      if (text.isEmpty && pendingAttachments.isEmpty) return;
       final attachments = ref
           .read(pendingAttachmentsProvider.notifier)
           .takeAll();
@@ -466,18 +781,344 @@ class ChatComposer extends HookConsumerWidget {
       );
     }
 
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final trigger = activeTrigger.value;
+
+    // 构造当前 `/`（技能/模式）或 `@`（工作区文件/本地文件）快捷候选列表
+    final quickCommandItems = <_QuickCommandItem>[];
+    if (trigger != null) {
+      final q = trigger.query.toLowerCase();
+      if (trigger.kind == _ComposerTriggerKind.slash) {
+        final enabledSkills = allSkills.where((s) => s.enabled).toList();
+        for (final s in enabledSkills) {
+          if (q.isEmpty ||
+              s.name.toLowerCase().contains(q) ||
+              s.description.toLowerCase().contains(q)) {
+            quickCommandItems.add(
+              _QuickCommandItem(
+                id: 'skill:${s.id}',
+                title: '/${s.name}',
+                subtitle: s.description.trim().isNotEmpty
+                    ? s.description.trim()
+                    : null,
+                icon: CupertinoIcons.sparkles,
+                isSelected: currentParams.activeSkillIds.contains(s.id),
+              ),
+            );
+          }
+        }
+        final modes = [
+          (
+            id: 'mode:plan',
+            cmd: 'plan',
+            title: '/plan · ${l10n.modePlanTitle}',
+            desc: l10n.modePlanDesc,
+            icon: CupertinoIcons.list_bullet_below_rectangle,
+            selected: currentParams.responseMode == ChatResponseMode.plan,
+          ),
+          (
+            id: 'mode:answerOnly',
+            cmd: 'answer',
+            title: '/answer · ${l10n.modeAnswerOnlyTitle}',
+            desc: l10n.modeAnswerOnlyDesc,
+            icon: CupertinoIcons.bolt,
+            selected: currentParams.responseMode == ChatResponseMode.answerOnly,
+          ),
+          (
+            id: 'mode:normal',
+            cmd: 'normal',
+            title: '/normal · ${l10n.modeNormalTitle}',
+            desc: l10n.modeNormalDesc,
+            icon: CupertinoIcons.chat_bubble_2,
+            selected: currentParams.responseMode == ChatResponseMode.normal,
+          ),
+        ];
+        var addedModeDivider = false;
+        for (final m in modes) {
+          if (q.isEmpty ||
+              m.cmd.contains(q) ||
+              m.title.toLowerCase().contains(q)) {
+            quickCommandItems.add(
+              _QuickCommandItem(
+                id: m.id,
+                title: m.title,
+                subtitle: m.desc,
+                icon: m.icon,
+                isSelected: m.selected,
+                dividerBefore: !addedModeDivider && quickCommandItems.isNotEmpty,
+              ),
+            );
+            addedModeDivider = true;
+          }
+        }
+      } else {
+        // `@` 文件选择：优先匹配当前工作区已关联本地文件夹内的文件，并始终提供「浏览本地文件…」兜底
+        final matched = <_WorkspaceFileEntry>[];
+        if (workspaceFiles.value.isNotEmpty) {
+          final prefixHits = <_WorkspaceFileEntry>[];
+          final nameHits = <_WorkspaceFileEntry>[];
+          final pathHits = <_WorkspaceFileEntry>[];
+          for (final entry in workspaceFiles.value) {
+            final lowerName = entry.fileName.toLowerCase();
+            final lowerRel = entry.relativePath.toLowerCase();
+            if (q.isEmpty) {
+              prefixHits.add(entry);
+            } else if (lowerName.startsWith(q)) {
+              prefixHits.add(entry);
+            } else if (lowerName.contains(q)) {
+              nameHits.add(entry);
+            } else if (lowerRel.contains(q)) {
+              pathHits.add(entry);
+            }
+          }
+          matched
+            ..addAll(prefixHits)
+            ..addAll(nameHits)
+            ..addAll(pathHits);
+        }
+
+        final showWorkspacePrefix =
+            (activeWorkspace?.directoryPaths.length ?? 0) > 1;
+        for (final file in matched.take(12)) {
+          final subtitle = showWorkspacePrefix
+              ? '${file.workspaceLabel}/${file.relativePath}'
+              : file.relativePath;
+          quickCommandItems.add(
+            _QuickCommandItem(
+              id: 'file:${file.absolutePath}',
+              title: file.fileName,
+              subtitle: subtitle,
+              icon: _iconForFileExtension(file.fileName),
+            ),
+          );
+        }
+
+        quickCommandItems.add(
+          _QuickCommandItem(
+            id: 'pick_local_file',
+            title: isZh ? '浏览本地文件…' : 'Browse local files...',
+            subtitle: isZh
+                ? '从系统文件选择器添加附件'
+                : 'Attach files from system file picker',
+            icon: CupertinoIcons.paperclip,
+            dividerBefore: quickCommandItems.isNotEmpty,
+          ),
+        );
+      }
+    }
+
+    final clampedQuickIdx = quickCommandItems.isEmpty
+        ? 0
+        : quickSelectedIndex.value.clamp(0, quickCommandItems.length - 1);
+
+    void removeTriggerToken(_ComposerTriggerMatch match) {
+      final text = controller.text;
+      final start = match.start.clamp(0, text.length);
+      final end = match.end.clamp(start, text.length);
+      final nextText = text.replaceRange(start, end, '');
+      controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: start),
+      );
+      activeTrigger.value = null;
+      quickSelectedIndex.value = 0;
+    }
+
+    Future<void> applyQuickCommandItem(_QuickCommandItem item) async {
+      final currentMatch = activeTrigger.value;
+      if (currentMatch != null) {
+        removeTriggerToken(currentMatch);
+      }
+      if (item.id.startsWith('skill:')) {
+        final id = item.id.substring(6);
+        final nextIds = List<String>.from(currentParams.activeSkillIds);
+        if (nextIds.contains(id)) {
+          nextIds.remove(id);
+        } else {
+          nextIds.add(id);
+        }
+        await saveParams(currentParams.copyWith(activeSkillIds: nextIds));
+      } else if (item.id == 'mode:plan') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.plan),
+        );
+      } else if (item.id == 'mode:answerOnly') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.answerOnly),
+        );
+      } else if (item.id == 'mode:normal') {
+        await saveParams(
+          currentParams.copyWith(responseMode: ChatResponseMode.normal),
+        );
+      } else if (item.id == 'pick_local_file') {
+        await handlePickFilesDirect();
+      } else if (item.id.startsWith('file:')) {
+        final filePath = item.id.substring(5);
+        final result = await ref
+            .read(attachmentPickerServiceProvider)
+            .processLocalFilePath(filePath);
+        applyPickResult(result);
+      }
+      focusNode.requestFocus();
+    }
+
+    // 管理 `/` 与 `@` 快捷悬浮面板 Overlay（紧贴输入框上方，不引起布局抖动）
+    useEffect(() {
+      void removeOverlay() {
+        quickOverlayEntry.value?.remove();
+        quickOverlayEntry.value = null;
+      }
+
+      if (trigger == null) {
+        removeOverlay();
+        return null;
+      }
+
+      final overlay = Overlay.maybeOf(context);
+      if (overlay == null) {
+        removeOverlay();
+        return null;
+      }
+
+      final headerTitle = trigger.kind == _ComposerTriggerKind.slash
+          ? (isZh ? '选择技能与指令' : 'Skills & Commands')
+          : (isZh ? '选择文件上下文' : 'Attach File');
+      final emptyHint = trigger.kind == _ComposerTriggerKind.slash
+          ? (isZh ? '未找到匹配的技能或指令' : 'No matching skills or commands')
+          : (isZh ? '未找到匹配的文件' : 'No matching files');
+
+      Widget buildOverlay(BuildContext _) {
+        return Positioned.fill(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () {
+                    dismissedTriggerSpan.value =
+                        '${trigger.kind.name}:${trigger.start}:${trigger.query}';
+                    activeTrigger.value = null;
+                  },
+                ),
+              ),
+              CompositedTransformFollower(
+                link: composerLayerLink,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.topLeft,
+                followerAnchor: Alignment.bottomLeft,
+                offset: const Offset(0, -6),
+                child: _QuickCommandOverlaySurface(
+                  headerTitle: headerTitle,
+                  emptyHint: emptyHint,
+                  items: quickCommandItems,
+                  selectedIndex: clampedQuickIdx,
+                  onHoverIndex: (idx) {
+                    if (quickSelectedIndex.value != idx) {
+                      quickSelectedIndex.value = idx;
+                    }
+                  },
+                  onSelect: applyQuickCommandItem,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        if (quickOverlayEntry.value != null) {
+          quickOverlayEntry.value!.remove();
+          quickOverlayEntry.value = null;
+        }
+        if (activeTrigger.value == null) return;
+        final entry = OverlayEntry(builder: buildOverlay);
+        quickOverlayEntry.value = entry;
+        overlay.insert(entry);
+      });
+
+      return null;
+    }, [
+      trigger,
+      clampedQuickIdx,
+      quickCommandItems.length,
+      workspaceFiles.value.length,
+      currentParams.activeSkillIds.length,
+      currentParams.responseMode,
+    ]);
+
+    // 组件卸载时彻底移除快捷悬浮层
+    useEffect(() {
+      return () {
+        quickOverlayEntry.value?.remove();
+        quickOverlayEntry.value = null;
+      };
+    }, const []);
+
     KeyEventResult handleKeyEvent(FocusNode node, KeyEvent event) {
       if (!PlatformUtils.isDesktop) return KeyEventResult.ignored;
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
+
+      // `/` 或 `@` 快捷面板展开时，优先响应上下键、Enter/Tab 确认与 Esc 关闭
+      if (activeTrigger.value != null) {
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          final t = activeTrigger.value!;
+          dismissedTriggerSpan.value = '${t.kind.name}:${t.start}:${t.query}';
+          activeTrigger.value = null;
+          return KeyEventResult.handled;
+        }
+        if (quickCommandItems.isNotEmpty) {
+          if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+            quickSelectedIndex.value =
+                (clampedQuickIdx + 1) % quickCommandItems.length;
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+            quickSelectedIndex.value =
+                (clampedQuickIdx - 1 + quickCommandItems.length) %
+                quickCommandItems.length;
+            return KeyEventResult.handled;
+          }
+          if (event is KeyDownEvent &&
+              (event.logicalKey == LogicalKeyboardKey.enter ||
+                  event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  event.logicalKey == LogicalKeyboardKey.tab)) {
+            applyQuickCommandItem(quickCommandItems[clampedQuickIdx]);
+            return KeyEventResult.handled;
+          }
+        }
+      }
+
       if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+      // 输入为空时按 Backspace 快捷移除最后一个同行技能标签或重置响应模式
+      if (event.logicalKey == LogicalKeyboardKey.backspace &&
+          controller.text.isEmpty) {
+        if (selectedSkills.isNotEmpty) {
+          final nextIds = List<String>.from(currentParams.activeSkillIds)
+            ..remove(selectedSkills.last.id);
+          saveParams(currentParams.copyWith(activeSkillIds: nextIds));
+          return KeyEventResult.handled;
+        }
+        if (currentParams.responseMode != ChatResponseMode.normal) {
+          saveParams(
+            currentParams.copyWith(responseMode: ChatResponseMode.normal),
+          );
+          return KeyEventResult.handled;
+        }
+      }
 
       final hardware = HardwareKeyboard.instance;
       final hasPrimaryMod = PlatformUtils.isApple
           ? hardware.isMetaPressed
           : hardware.isControlPressed;
 
+      // 主输入区快捷键粘贴（Cmd/Ctrl+V）：优先识别剪贴板图片/图片文件并添加为附件，否则按原生方式粘贴文本
       if (hasPrimaryMod && event.logicalKey == LogicalKeyboardKey.keyV) {
-        handlePasteImage(showEmptyToast: false);
-        return KeyEventResult.ignored;
+        handleSmartPaste();
+        return KeyEventResult.handled;
       }
 
       final isEnter =
@@ -503,11 +1144,11 @@ class ChatComposer extends HookConsumerWidget {
     }
 
     final showWebSearchToggle =
-        (activeModel?.supportsWebSearch ?? false) &&
+        activeModel != null &&
+        (activeModel!.supportsTools || activeModel!.supportsWebSearch) &&
         currentParams.responseMode != ChatResponseMode.answerOnly;
     final enabledMcps = mcpServers.where((s) => s.enabled).toList();
 
-    // 不同模式对应输入框边框色彩与状态徽标变化
     final planColor = context.isDark
         ? const Color(0xFFA78BFA)
         : const Color(0xFF7C3AED);
@@ -533,33 +1174,78 @@ class ChatComposer extends HookConsumerWidget {
       AgentPermissionMode.fullAccess => l10n.permissionFullTitle,
     };
 
-    final hasStatusChips =
-        currentParams.responseMode != ChatResponseMode.normal ||
-        selectedSkills.isNotEmpty;
+    final inlineChips = <Widget>[
+      if (currentParams.responseMode == ChatResponseMode.answerOnly)
+        _ActiveStateChip(
+          icon: CupertinoIcons.bolt_fill,
+          label: l10n.modeAnswerOnlyTitle,
+          color: answerOnlyColor,
+          onRemove: () => saveParams(
+            currentParams.copyWith(responseMode: ChatResponseMode.normal),
+          ),
+        ),
+      if (currentParams.responseMode == ChatResponseMode.plan)
+        _ActiveStateChip(
+          icon: CupertinoIcons.list_bullet_below_rectangle,
+          label: l10n.modePlanTitle,
+          color: planColor,
+          onRemove: () => saveParams(
+            currentParams.copyWith(responseMode: ChatResponseMode.normal),
+          ),
+        ),
+      for (final skill in selectedSkills)
+        _ActiveStateChip(
+          icon: CupertinoIcons.sparkles,
+          label: '/${skill.name}',
+          color: tokens.accent,
+          onRemove: () {
+            final next = currentParams.activeSkillIds
+                .where((id) => id != skill.id)
+                .toList();
+            saveParams(currentParams.copyWith(activeSkillIds: next));
+          },
+        ),
+    ];
 
-    final composerCard = AnimatedContainer(
+    final folderChipLabel = activeWorkspace != null
+        ? (activeWorkspace!.directoryPaths.isEmpty
+              ? l10n.linkFolder
+              : activeWorkspace!.directoryPaths.length == 1
+              ? ChatWorkspace.folderDisplayName(
+                  activeWorkspace!.directoryPaths.first,
+                )
+              : '${ChatWorkspace.folderDisplayName(activeWorkspace!.directoryPaths.first)} +${activeWorkspace!.directoryPaths.length - 1}')
+        : l10n.workspacesTitle;
+
+    final folderChipTooltip = activeWorkspace != null
+        ? (activeWorkspace!.hasDirectory
+              ? activeWorkspace!.displayDirectories.join('\n')
+              : l10n.workspaceFolderHint)
+        : l10n.workspacesTitle;
+
+    final composerInnerCard = AnimatedContainer(
       duration: const Duration(milliseconds: 140),
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
       decoration: BoxDecoration(
         color: isDraggingOverComposer.value
             ? Color.alphaBlend(tokens.accentSoft, tokens.surface)
             : tokens.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: modeBorderColor,
           width:
               isDraggingOverComposer.value ||
                   currentParams.responseMode != ChatResponseMode.normal
               ? 1.4
-              : 0.9,
+              : 0.85,
         ),
         boxShadow: [
           BoxShadow(
             color: CupertinoColors.black.withValues(
-              alpha: context.isDark ? 0.24 : 0.05,
+              alpha: context.isDark ? 0.2 : 0.04,
             ),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -577,90 +1263,66 @@ class ChatComposer extends HookConsumerWidget {
                 },
               ),
 
-              // 响应模式（仅回答 / 计划模式）与已选技能状态芯片
-              if (hasStatusChips) ...[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (currentParams.responseMode ==
-                        ChatResponseMode.answerOnly)
-                      _ActiveStateChip(
-                        icon: CupertinoIcons.bolt_fill,
-                        label: l10n.modeAnswerOnlyTitle,
-                        color: answerOnlyColor,
-                        onRemove: () => saveParams(
-                          currentParams.copyWith(
-                            responseMode: ChatResponseMode.normal,
-                          ),
-                        ),
-                      ),
-                    if (currentParams.responseMode == ChatResponseMode.plan)
-                      _ActiveStateChip(
-                        icon: CupertinoIcons.list_bullet_below_rectangle,
-                        label: l10n.modePlanTitle,
-                        color: planColor,
-                        onRemove: () => saveParams(
-                          currentParams.copyWith(
-                            responseMode: ChatResponseMode.normal,
-                          ),
-                        ),
-                      ),
-                    for (final skill in selectedSkills)
-                      _ActiveStateChip(
-                        icon: CupertinoIcons.sparkles,
-                        label: '/${skill.name}',
-                        color: tokens.accent,
-                        onRemove: () {
-                          final next = currentParams.activeSkillIds
-                              .where((id) => id != skill.id)
-                              .toList();
-                          saveParams(
-                            currentParams.copyWith(activeSkillIds: next),
-                          );
-                        },
-                      ),
-                  ],
-                ),
+              // 文本输入区（技能/模式标签与输入光标保持同一行，不强行换行；标签超过 2 个时自动折行防拥挤）
+              if (inlineChips.length > 2) ...[
+                Wrap(spacing: 6, runSpacing: 5, children: inlineChips),
                 const SizedBox(height: 6),
               ],
-
-              // 文本输入区
-              Focus(
-                onKeyEvent: handleKeyEvent,
-                child: CupertinoTextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  autofocus: autofocus,
-                  placeholder: isTranscribing.value
-                      ? l10n.voiceTranscribing
-                      : isRecording.value
-                      ? l10n.voiceRecording
-                      : l10n.inputPlaceholder,
-                  minLines: 1,
-                  maxLines: 6,
-                  textInputAction: TextInputAction.newline,
-                  decoration: null,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 4,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (inlineChips.isNotEmpty && inlineChips.length <= 2) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < inlineChips.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 5),
+                            inlineChips[i],
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Focus(
+                      onKeyEvent: handleKeyEvent,
+                      child: CupertinoTextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        autofocus: autofocus,
+                        placeholder: isTranscribing.value
+                            ? l10n.voiceTranscribing
+                            : isRecording.value
+                            ? l10n.voiceRecording
+                            : l10n.inputPlaceholder,
+                        minLines: 1,
+                        maxLines: 6,
+                        textInputAction: TextInputAction.newline,
+                        decoration: null,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 4,
+                        ),
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 15,
+                          height: 1.45,
+                        ),
+                        placeholderStyle: TextStyle(
+                          color: tokens.textTertiary,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
                   ),
-                  style: TextStyle(
-                    color: tokens.textPrimary,
-                    fontSize: 15,
-                    height: 1.45,
-                  ),
-                  placeholderStyle: TextStyle(
-                    color: isRecording.value
-                        ? tokens.danger
-                        : tokens.textTertiary,
-                    fontSize: 15,
-                  ),
-                ),
+                ],
               ),
               const SizedBox(height: 8),
 
-              // 底部操作栏（参考 WorkBuddy：左 + / 权限 / MCP / 联网；右 上下文圆环 / 模型 / 语音 / 发送）
+              // 卡片内操作栏：左 `+` 多级菜单 / 纯图标 MCP / 纯图标联网；右 上下文圆环 / 模型下拉 / 语音 / 停止 / 发送
               Row(
                 children: [
                   DesktopIconButton(
@@ -674,65 +1336,56 @@ class ChatComposer extends HookConsumerWidget {
                         '${l10n.attachFile} / ${l10n.modeMenuLabel} / ${l10n.skillsMenuLabel}',
                     onTap: handleOpenPlusMenu,
                   ),
-                  const SizedBox(width: 4),
 
-                  // 权限模式下拉选择器
-                  _CompactDropdownButton(
-                    key: permButtonKey,
-                    icon: CupertinoIcons.checkmark_shield,
-                    label: permissionChipLabel,
-                    tintColor:
-                        currentParams.permissionMode ==
-                            AgentPermissionMode.fullAccess
-                        ? warningColor
-                        : null,
-                    tooltip: l10n.permissionModeLabel,
-                    onTap: handleOpenPermissionPopover,
-                  ),
-
-                  // MCP 指示与快捷启停（直接体现在输入框下方）
-                  if (mcpServers.isNotEmpty || onOpenMcpSettings != null) ...[
-                    const SizedBox(width: 4),
-                    _ComposerPill(
+                  // MCP 连接器按钮（无“管理”入口；若存在已启用 MCP，展示数量角标并在提示中注明启用数量）
+                  if (mcpServers.isNotEmpty) ...[
+                    const SizedBox(width: 2),
+                    _IconToggleButton(
                       key: mcpButtonKey,
-                      icon: CupertinoIcons.link,
-                      label: enabledMcps.isNotEmpty
-                          ? 'MCP (${enabledMcps.length})'
-                          : 'MCP',
                       active: enabledMcps.isNotEmpty,
+                      badgeCount: enabledMcps.isNotEmpty
+                          ? enabledMcps.length
+                          : null,
                       tooltip: enabledMcps.isNotEmpty
-                          ? enabledMcps.map((s) => s.name).join(', ')
-                          : l10n.mcpServersTitle,
+                          ? '${l10n.mcpEnabledCountTooltip(enabledMcps.length)}：${enabledMcps.map((s) => s.name).join('、')}'
+                          : l10n.connectorsMenuLabel,
                       onTap: handleOpenMcpMenu,
+                      iconBuilder: (color) =>
+                          McpConnectorIcon(size: 15.5, color: color),
                     ),
                   ],
 
+                  // 联网纯图标开关
                   if (showWebSearchToggle) ...[
-                    const SizedBox(width: 4),
-                    _ComposerPill(
-                      icon: CupertinoIcons.globe,
-                      label: l10n.webSearchToggleLabel,
+                    const SizedBox(width: 2),
+                    _IconToggleButton(
                       active: currentParams.enableWebSearch,
                       tooltip: l10n.webSearchToggleLabel,
                       onTap: handleToggleWebSearch,
+                      iconBuilder: (color) =>
+                          Icon(CupertinoIcons.globe, size: 15.5, color: color),
                     ),
                   ],
 
                   const Spacer(),
 
-                  // 上下文用量环形指示器（悬停显示精确用量，点击打开上下文与自动压缩设置）
+                  // 上下文与用量环形指示器（点击在锚点上方弹出「上下文与用量」）
                   DesktopTooltip(
                     message:
-                        '${l10n.contextUsageLabel} ${formatCompactTokens(usedContextTokens)} / ${formatCompactTokens(effectiveContextLimit)} (${(contextRatio * 100).round()}%)',
+                        '${l10n.sessionSettingsTitle} · ${formatCompactTokens(usedContextTokens)} / ${formatCompactTokens(effectiveContextLimit)} (${(contextRatio * 100).round()}%)',
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
                       child: GestureDetector(
+                        key: contextRingKey,
                         behavior: HitTestBehavior.opaque,
                         onTap: () {
                           showConversationSettingsDialog(
                             context: context,
                             conversation: activeConversation,
                             activeModel: activeModel,
+                            anchorKey: contextRingKey,
+                            preferAbove: true,
+                            alignRight: true,
                           );
                         },
                         child: Padding(
@@ -751,15 +1404,16 @@ class ChatComposer extends HookConsumerWidget {
                     ),
                   ),
 
-                  // 右侧内联模型选择器（参考 WorkBuddy）
+                  // 右侧模型选择下拉按钮（桌面端直接弹出贴合锚点的下拉框）
                   if (onPickModel != null) ...[
                     const SizedBox(width: 2),
                     _CompactDropdownButton(
+                      key: modelButtonKey,
                       icon: CupertinoIcons.sparkles,
                       label: activeModel?.displayName ?? l10n.noModelSelected,
                       maxWidth: 168,
                       tooltip: l10n.selectModel,
-                      onTap: onPickModel!,
+                      onTap: () => onPickModel!(modelButtonKey),
                     ),
                   ],
 
@@ -769,74 +1423,69 @@ class ChatComposer extends HookConsumerWidget {
                       padding: EdgeInsets.symmetric(horizontal: 6),
                       child: CupertinoActivityIndicator(radius: 7),
                     )
+                  else if (isRecording.value)
+                    _VoiceListeningButton(
+                      tooltip: l10n.voiceRecording,
+                      onTap: handleVoiceToggle,
+                    )
                   else
                     DesktopIconButton(
-                      icon: isRecording.value
-                          ? CupertinoIcons.stop_circle_fill
-                          : CupertinoIcons.mic,
+                      icon: CupertinoIcons.mic,
                       size: 30,
                       iconSize: 16.5,
-                      color: isRecording.value ? tokens.danger : null,
                       semanticLabel: l10n.voiceRecordStart,
                       onTap: handleVoiceToggle,
                     ),
                   const SizedBox(width: 4),
-                  if (isStreaming)
-                    MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        minimumSize: const Size(32, 32),
-                        color: tokens.danger,
-                        borderRadius: BorderRadius.circular(
-                          AppTokens.radiusPill,
-                        ),
-                        onPressed: handleStop,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              CupertinoIcons.stop_fill,
-                              size: 11.5,
-                              color: CupertinoColors.white,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              l10n.stopGenerating,
-                              style: const TextStyle(
-                                color: CupertinoColors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
+
+                  // 停止生成：仅显示紧凑图标，无文字；同时在输入了新文本时允许并排直接再次发送
+                  if (isStreaming) ...[
+                    DesktopTooltip(
+                      message: l10n.stopGenerating,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.all(7),
+                          minimumSize: const Size(32, 32),
+                          color: tokens.danger,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusPill,
+                          ),
+                          onPressed: handleStop,
+                          child: const Icon(
+                            CupertinoIcons.stop_fill,
+                            size: 13,
+                            color: CupertinoColors.white,
+                          ),
                         ),
                       ),
-                    )
-                  else
-                    MouseRegion(
-                      cursor: canSend
-                          ? SystemMouseCursors.click
-                          : SystemMouseCursors.basic,
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.all(7),
-                        minimumSize: const Size(32, 32),
-                        color: canSend
-                            ? tokens.accent
-                            : tokens.surfaceSecondary,
-                        borderRadius: BorderRadius.circular(
-                          AppTokens.radiusPill,
-                        ),
-                        onPressed: canSend ? handleSend : null,
-                        child: Icon(
-                          CupertinoIcons.arrow_up,
-                          size: 15.5,
+                    ),
+                    if (canSend) const SizedBox(width: 5),
+                  ],
+                  if (!isStreaming || canSend)
+                    DesktopTooltip(
+                      message: l10n.sendMessageLabel,
+                      child: MouseRegion(
+                        cursor: canSend
+                            ? SystemMouseCursors.click
+                            : SystemMouseCursors.basic,
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.all(7),
+                          minimumSize: const Size(32, 32),
                           color: canSend
-                              ? tokens.onAccent
-                              : tokens.textTertiary,
+                              ? tokens.accent
+                              : tokens.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusPill,
+                          ),
+                          onPressed: canSend ? handleSend : null,
+                          child: Icon(
+                            CupertinoIcons.arrow_up,
+                            size: 15.5,
+                            color: canSend
+                                ? tokens.onAccent
+                                : tokens.textTertiary,
+                          ),
                         ),
                       ),
                     ),
@@ -882,10 +1531,131 @@ class ChatComposer extends HookConsumerWidget {
       ),
     );
 
+    // 贴合输入卡片底部的状态托盘：左 关联文件夹（多文件夹管理） / Git 分支 / 权限模式
+    final composerCard = Container(
+      decoration: BoxDecoration(
+        color: tokens.surfaceSecondary.withValues(
+          alpha: context.isDark ? 0.72 : 0.85,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: tokens.borderSubtle, width: 0.8),
+        boxShadow: [
+          BoxShadow(
+            color: CupertinoColors.black.withValues(
+              alpha: context.isDark ? 0.24 : 0.05,
+            ),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          composerInnerCard,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+            child: Row(
+              children: [
+                if (PlatformUtils.isDesktop) ...[
+                  _CompactDropdownButton(
+                    key: folderButtonKey,
+                    icon: (activeWorkspace?.hasDirectory ?? false)
+                        ? CupertinoIcons.folder_fill
+                        : CupertinoIcons.folder,
+                    label: folderChipLabel,
+                    tintColor: (activeWorkspace?.hasDirectory ?? false)
+                        ? tokens.accent
+                        : null,
+                    maxWidth: 190,
+                    tooltip: folderChipTooltip,
+                    onTap: handleOpenFolderMenu,
+                  ),
+                  if (gitBranch.value != null &&
+                      gitBranch.value!.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    DesktopTooltip(
+                      message: gitBranch.value,
+                      child: Container(
+                        height: 28,
+                        constraints: const BoxConstraints(maxWidth: 156),
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.arrow_branch,
+                              size: 13,
+                              color: tokens.textTertiary,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                gitBranch.value!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.textSecondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                ],
+                _CompactDropdownButton(
+                  key: permButtonKey,
+                  icon: currentParams.permissionMode ==
+                          AgentPermissionMode.fullAccess
+                      ? CupertinoIcons.exclamationmark_shield
+                      : CupertinoIcons.checkmark_shield,
+                  label: permissionChipLabel,
+                  tintColor:
+                      currentParams.permissionMode ==
+                          AgentPermissionMode.fullAccess
+                      ? warningColor
+                      : null,
+                  tooltip: l10n.permissionModeLabel,
+                  onTap: handleOpenPermissionPopover,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final composerColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (pendingApproval != null) ...[
+          _InlineToolApprovalBar(
+            request: pendingApproval,
+            onDecision: (decision) {
+              ref
+                  .read(pendingToolApprovalProvider.notifier)
+                  .resolve(pendingApproval.conversationId, decision);
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+        CompositedTransformTarget(
+          link: composerLayerLink,
+          child: composerCard,
+        ),
+      ],
+    );
+
     if (!PlatformUtils.isDesktop) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-        child: composerCard,
+        child: composerColumn,
       );
     }
 
@@ -921,202 +1691,218 @@ class ChatComposer extends HookConsumerWidget {
             GomaoToast.show(context, l10n.dropFilesFailed, isError: true);
           }
         },
-        child: composerCard,
+        child: composerColumn,
       ),
     );
   }
 }
 
-/// 权限模式悬浮选择卡片（请求批准 / 帮我批准 / 完全访问权限，含副标题与警示色）
-Future<AgentPermissionMode?> _showPermissionPopoverMenu({
-  required BuildContext context,
-  required GlobalKey anchorKey,
-  required AgentPermissionMode current,
-}) {
-  final renderBox = anchorKey.currentContext?.findRenderObject() as RenderBox?;
-  final screenSize = MediaQuery.sizeOf(context);
-  const menuWidth = 310.0;
-  const estHeight = 205.0;
-
-  var left = 24.0;
-  var top = screenSize.height - estHeight - 72;
-  if (renderBox != null && renderBox.attached) {
-    final pos = renderBox.localToGlobal(Offset.zero);
-    left = pos.dx.clamp(12.0, (screenSize.width - menuWidth - 12).clamp(12.0, screenSize.width));
-    top = (pos.dy - estHeight - 8).clamp(12.0, screenSize.height - estHeight - 12);
-  }
-
-  return showGeneralDialog<AgentPermissionMode>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Dismiss permission menu',
-    barrierColor: CupertinoColors.transparent,
-    transitionDuration: const Duration(milliseconds: 110),
-    pageBuilder: (dialogCtx, _, _) {
-      final tokens = dialogCtx.tokens;
-      final l10n = dialogCtx.l10n;
-      return CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.of(dialogCtx).pop(),
-        },
-        child: Focus(
-          autofocus: true,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () => Navigator.of(dialogCtx).pop(),
-                ),
-              ),
-              Positioned(
-                left: left,
-                top: top,
-                child: Container(
-                  width: menuWidth,
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                    border: Border.all(color: tokens.border, width: 0.8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: CupertinoColors.black.withValues(
-                          alpha: dialogCtx.isDark ? 0.45 : 0.14,
-                        ),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _PermissionPopoverItem(
-                        title: l10n.permissionAskTitle,
-                        subtitle: l10n.permissionAskSubtitle,
-                        selected: current == AgentPermissionMode.askApproval,
-                        onTap: () => Navigator.of(
-                          dialogCtx,
-                        ).pop(AgentPermissionMode.askApproval),
-                      ),
-                      _PermissionPopoverItem(
-                        title: l10n.permissionSmartTitle,
-                        subtitle: l10n.permissionSmartSubtitle,
-                        selected: current == AgentPermissionMode.autoSafe,
-                        onTap: () => Navigator.of(
-                          dialogCtx,
-                        ).pop(AgentPermissionMode.autoSafe),
-                      ),
-                      _PermissionPopoverItem(
-                        title: l10n.permissionFullTitle,
-                        subtitle: l10n.permissionFullSubtitle,
-                        selected: current == AgentPermissionMode.fullAccess,
-                        isWarning: true,
-                        onTap: () => Navigator.of(
-                          dialogCtx,
-                        ).pop(AgentPermissionMode.fullAccess),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
-class _PermissionPopoverItem extends StatefulWidget {
-  const _PermissionPopoverItem({
-    required this.title,
-    required this.subtitle,
-    required this.selected,
-    required this.onTap,
-    this.isWarning = false,
+/// ChatGPT 桌面端风格内联工具权限审批条（紧贴输入框上方展示，支持「本会话始终允许」）
+class _InlineToolApprovalBar extends HookWidget {
+  const _InlineToolApprovalBar({
+    required this.request,
+    required this.onDecision,
   });
 
-  final String title;
-  final String subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-  final bool isWarning;
-
-  @override
-  State<_PermissionPopoverItem> createState() => _PermissionPopoverItemState();
-}
-
-class _PermissionPopoverItemState extends State<_PermissionPopoverItem> {
-  bool _hovered = false;
+  final PendingToolApproval request;
+  final ValueChanged<ToolApprovalDecision> onDecision;
 
   @override
   Widget build(BuildContext context) {
+    final expanded = useState(false);
     final tokens = context.tokens;
-    final warningColor = context.isDark
-        ? const Color(0xFFF59E0B)
-        : const Color(0xFF9A3412);
+    final l10n = context.l10n;
+    final hasArgs =
+        request.argumentsJson.trim().isNotEmpty &&
+        request.argumentsJson.trim() != '{}';
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? tokens.surfaceHover
-                : CupertinoColors.transparent,
-            borderRadius: BorderRadius.circular(8),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: tokens.accent.withValues(alpha: 0.45),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: CupertinoColors.black.withValues(
+              alpha: context.isDark ? 0.25 : 0.06,
+            ),
+            blurRadius: 14,
+            offset: const Offset(0, 3),
           ),
-          child: Row(
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
+              Icon(
+                CupertinoIcons.checkmark_shield_fill,
+                size: 16,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: 7),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      widget.title,
+                      l10n.toolApprovalTitle,
                       style: TextStyle(
-                        color: widget.isWarning
-                            ? warningColor
-                            : tokens.textPrimary,
-                        fontSize: 13.5,
+                        color: tokens.textPrimary,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.none,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.subtitle,
-                      style: TextStyle(
-                        color: widget.isWarning
-                            ? warningColor.withValues(alpha: 0.85)
-                            : tokens.textSecondary,
-                        fontSize: 12,
-                        height: 1.35,
-                        decoration: TextDecoration.none,
-                        fontWeight: FontWeight.w400,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        request.toolName,
+                        style: TextStyle(
+                          color: tokens.accent,
+                          fontSize: 11.5,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              if (widget.selected) ...[
-                const SizedBox(width: 8),
-                Icon(
-                  CupertinoIcons.checkmark_alt,
-                  size: 16,
-                  color: widget.isWarning ? warningColor : tokens.textPrimary,
+              if (hasArgs)
+                DesktopIconButton(
+                  icon: expanded.value
+                      ? CupertinoIcons.chevron_up
+                      : CupertinoIcons.chevron_down,
+                  size: 24,
+                  iconSize: 12,
+                  onTap: () => expanded.value = !expanded.value,
                 ),
-              ],
             ],
+          ),
+          if (hasArgs) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSecondary,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                request.argumentsJson,
+                maxLines: expanded.value ? 8 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 11.5,
+                  fontFamily: 'monospace',
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 9),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              _ApprovalActionButton(
+                label: l10n.toolApprovalDeny,
+                onTap: () => onDecision(ToolApprovalDecision.deny),
+              ),
+              const SizedBox(width: 6),
+              _ApprovalActionButton(
+                label: l10n.toolApprovalAllowSession,
+                isSecondaryAccent: true,
+                onTap: () => onDecision(ToolApprovalDecision.allowSession),
+              ),
+              const SizedBox(width: 6),
+              _ApprovalActionButton(
+                label: l10n.toolApprovalAllow,
+                isPrimary: true,
+                onTap: () => onDecision(ToolApprovalDecision.allowOnce),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ApprovalActionButton extends HookWidget {
+  const _ApprovalActionButton({
+    required this.label,
+    required this.onTap,
+    this.isPrimary = false,
+    this.isSecondaryAccent = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool isPrimary;
+  final bool isSecondaryAccent;
+
+  @override
+  Widget build(BuildContext context) {
+    final hovered = useState(false);
+    final tokens = context.tokens;
+
+    final bg = isPrimary
+        ? tokens.accent
+        : isSecondaryAccent
+        ? (hovered.value ? tokens.accentSoft : tokens.surfaceSecondary)
+        : (hovered.value ? tokens.surfaceHover : tokens.surfaceSecondary);
+    final fg = isPrimary
+        ? tokens.onAccent
+        : isSecondaryAccent
+        ? tokens.accent
+        : tokens.textSecondary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => hovered.value = true,
+      onExit: (_) => hovered.value = false,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            border: isPrimary
+                ? null
+                : Border.all(
+                    color: isSecondaryAccent
+                        ? tokens.accent.withValues(alpha: 0.35)
+                        : tokens.borderSubtle,
+                    width: 0.7,
+                  ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.none,
+            ),
           ),
         ),
       ),
@@ -1124,7 +1910,86 @@ class _PermissionPopoverItemState extends State<_PermissionPopoverItem> {
   }
 }
 
-/// 输入框顶部已选状态芯片（模式 / 技能）
+/// 图标状态切换按钮（用于 MCP 连接器与联网按钮；支持显示启用数量）
+class _IconToggleButton extends StatefulWidget {
+  const _IconToggleButton({
+    super.key,
+    required this.active,
+    required this.onTap,
+    required this.iconBuilder,
+    this.badgeCount,
+    this.tooltip,
+  });
+
+  final bool active;
+  final VoidCallback onTap;
+  final Widget Function(Color color) iconBuilder;
+  final int? badgeCount;
+  final String? tooltip;
+
+  @override
+  State<_IconToggleButton> createState() => _IconToggleButtonState();
+}
+
+class _IconToggleButtonState extends State<_IconToggleButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final fg = widget.active ? tokens.accent : tokens.textSecondary;
+    final bg = widget.active
+        ? tokens.accentSoft
+        : _hovered
+        ? tokens.surfaceHover
+        : CupertinoColors.transparent;
+    final hasBadge = widget.badgeCount != null && widget.badgeCount! > 0;
+
+    return DesktopTooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            constraints: const BoxConstraints(minWidth: 30),
+            height: 30,
+            padding: EdgeInsets.symmetric(horizontal: hasBadge ? 7 : 0),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            ),
+            child: hasBadge
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      widget.iconBuilder(fg),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${widget.badgeCount}',
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  )
+                : Center(child: widget.iconBuilder(fg)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 输入框内联状态芯片（响应模式 / 已选技能，与输入框保持同行）
 class _ActiveStateChip extends StatelessWidget {
   const _ActiveStateChip({
     required this.icon,
@@ -1141,17 +2006,17 @@ class _ActiveStateChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 3.5, 6, 3.5),
+      padding: const EdgeInsets.fromLTRB(7, 3, 5.5, 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-        border: Border.all(color: color.withValues(alpha: 0.35), width: 0.7),
+        border: Border.all(color: color.withValues(alpha: 0.32), width: 0.7),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
+          Icon(icon, size: 11.5, color: color),
+          const SizedBox(width: 3.5),
           Text(
             label,
             style: TextStyle(
@@ -1161,14 +2026,14 @@ class _ActiveStateChip extends StatelessWidget {
               decoration: TextDecoration.none,
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 3.5),
           MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               onTap: onRemove,
               child: Icon(
                 CupertinoIcons.xmark,
-                size: 11,
+                size: 10.5,
                 color: color.withValues(alpha: 0.85),
               ),
             ),
@@ -1179,7 +2044,7 @@ class _ActiveStateChip extends StatelessWidget {
   }
 }
 
-/// 上下文用量圆环指示器（WorkBuddy 风格极简圆环）
+/// 上下文用量圆环指示器
 class _ContextUsageRing extends StatelessWidget {
   const _ContextUsageRing({
     required this.ratio,
@@ -1293,8 +2158,9 @@ class _CompactDropdownButtonState extends State<_CompactDropdownButton> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
+            height: 30,
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 7.5),
             decoration: BoxDecoration(
               color: _hovered
                   ? tokens.surfaceHover
@@ -1333,78 +2199,474 @@ class _CompactDropdownButtonState extends State<_CompactDropdownButton> {
   }
 }
 
-class _ComposerPill extends StatefulWidget {
-  const _ComposerPill({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-    this.tooltip,
-  });
+/// 主题色动态声波聆听按钮（录音时展示平滑跳动的三段音频波形动画，点击结束聆听）
+class _VoiceListeningButton extends StatefulWidget {
+  const _VoiceListeningButton({required this.onTap, this.tooltip});
 
-  final IconData icon;
-  final String label;
-  final bool active;
   final VoidCallback onTap;
   final String? tooltip;
 
   @override
-  State<_ComposerPill> createState() => _ComposerPillState();
+  State<_VoiceListeningButton> createState() => _VoiceListeningButtonState();
 }
 
-class _ComposerPillState extends State<_ComposerPill> {
-  bool _hovered = false;
+class _VoiceListeningButtonState extends State<_VoiceListeningButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final bg = widget.active
-        ? tokens.accentSoft
-        : _hovered
-        ? tokens.surfaceHover
-        : CupertinoColors.transparent;
-    final fg = widget.active ? tokens.accent : tokens.textSecondary;
-
     return DesktopTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Container(
+            width: 30,
+            height: 30,
             decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+              color: tokens.accentSoft,
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
               border: Border.all(
-                color: widget.active
-                    ? tokens.accent.withValues(alpha: 0.4)
-                    : tokens.borderSubtle,
-                width: 0.7,
+                color: tokens.accent.withValues(alpha: 0.35),
+                width: 0.8,
               ),
             ),
+            alignment: Alignment.center,
+            child: AnimatedBuilder(
+              animation: _anim,
+              builder: (_, _) {
+                final t = _anim.value * 2 * math.pi;
+                double barHeight(double phase) {
+                  final wave = (math.sin(t + phase) + 1) / 2;
+                  return 4.5 + wave * 9.5;
+                }
+
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    _waveBar(barHeight(0.0), tokens.accent),
+                    const SizedBox(width: 2.2),
+                    _waveBar(barHeight(1.7), tokens.accent),
+                    const SizedBox(width: 2.2),
+                    _waveBar(barHeight(3.4), tokens.accent),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _waveBar(double height, Color color) {
+    return Container(
+      width: 2.4,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+  }
+}
+
+enum _ComposerTriggerKind { slash, at }
+
+class _ComposerTriggerMatch {
+  const _ComposerTriggerMatch({
+    required this.kind,
+    required this.start,
+    required this.end,
+    required this.query,
+  });
+
+  final _ComposerTriggerKind kind;
+  final int start;
+  final int end;
+  final String query;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ComposerTriggerMatch &&
+      other.kind == kind &&
+      other.start == start &&
+      other.end == end &&
+      other.query == query;
+
+  @override
+  int get hashCode => Object.hash(kind, start, end, query);
+}
+
+class _WorkspaceFileEntry {
+  const _WorkspaceFileEntry({
+    required this.absolutePath,
+    required this.relativePath,
+    required this.fileName,
+    required this.workspaceLabel,
+  });
+
+  final String absolutePath;
+  final String relativePath;
+  final String fileName;
+  final String workspaceLabel;
+}
+
+class _QuickCommandItem {
+  const _QuickCommandItem({
+    required this.id,
+    required this.title,
+    required this.icon,
+    this.subtitle,
+    this.isSelected = false,
+    this.dividerBefore = false,
+  });
+
+  final String id;
+  final String title;
+  final IconData icon;
+  final String? subtitle;
+  final bool isSelected;
+  final bool dividerBefore;
+}
+
+/// 检测输入框光标前是否处于 `/`（技能/指令）或 `@`（选择文件）触发词片段
+_ComposerTriggerMatch? _detectComposerTrigger(
+  String text,
+  TextSelection selection,
+) {
+  if (text.isEmpty || !selection.isValid || !selection.isCollapsed) return null;
+  final cursor = selection.baseOffset;
+  if (cursor <= 0 || cursor > text.length) return null;
+
+  var start = cursor - 1;
+  while (start >= 0) {
+    final ch = text[start];
+    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+      start++;
+      break;
+    }
+    if (start == 0) break;
+    start--;
+  }
+  if (start < 0 || start >= cursor) return null;
+
+  final token = text.substring(start, cursor);
+  if (token.startsWith('/')) {
+    return _ComposerTriggerMatch(
+      kind: _ComposerTriggerKind.slash,
+      start: start,
+      end: cursor,
+      query: token.substring(1),
+    );
+  }
+  if (token.startsWith('@')) {
+    return _ComposerTriggerMatch(
+      kind: _ComposerTriggerKind.at,
+      start: start,
+      end: cursor,
+      query: token.substring(1),
+    );
+  }
+  return null;
+}
+
+const Set<String> _ignoredQuickIndexDirs = {
+  '.git',
+  'node_modules',
+  '.dart_tool',
+  'build',
+  '.idea',
+  '.vscode',
+  'Pods',
+  '.gradle',
+};
+
+/// 轻量索引当前工作区所有关联文件夹中的文件（供 `@` 实时过滤选文件）
+Future<List<_WorkspaceFileEntry>> _indexWorkspaceFiles(
+  List<String> directories,
+) async {
+  const maxFiles = 500;
+  const maxDepth = 5;
+  final results = <_WorkspaceFileEntry>[];
+
+  for (final root in directories) {
+    if (results.length >= maxFiles) break;
+    final dir = Directory(root);
+    if (!await dir.exists()) continue;
+    final canonicalRoot = p.canonicalize(root);
+    final label = ChatWorkspace.folderDisplayName(canonicalRoot);
+
+    Future<void> walk(Directory current, int depth) async {
+      if (depth > maxDepth || results.length >= maxFiles) return;
+      List<FileSystemEntity> children;
+      try {
+        children = await current.list(followLinks: false).toList();
+      } catch (_) {
+        return;
+      }
+      children.sort((a, b) => a.path.compareTo(b.path));
+      for (final entity in children) {
+        if (results.length >= maxFiles) break;
+        final name = p.basename(entity.path);
+        if (name.startsWith('.') && name != '.env' && name != '.gitignore') {
+          continue;
+        }
+        if (entity is Directory) {
+          if (_ignoredQuickIndexDirs.contains(name)) continue;
+          await walk(entity, depth + 1);
+        } else if (entity is File) {
+          final rel = p.relative(entity.path, from: canonicalRoot);
+          results.add(
+            _WorkspaceFileEntry(
+              absolutePath: entity.path,
+              relativePath: rel,
+              fileName: name,
+              workspaceLabel: label,
+            ),
+          );
+        }
+      }
+    }
+
+    await walk(dir, 1);
+  }
+  return results;
+}
+
+IconData _iconForFileExtension(String fileName) {
+  final ext = p.extension(fileName).toLowerCase();
+  return switch (ext) {
+    '.png' || '.jpg' || '.jpeg' || '.webp' || '.gif' || '.svg' =>
+      CupertinoIcons.photo,
+    '.pdf' => CupertinoIcons.doc_richtext,
+    '.md' || '.txt' => CupertinoIcons.doc_text,
+    '.dart' ||
+    '.ts' ||
+    '.tsx' ||
+    '.js' ||
+    '.jsx' ||
+    '.py' ||
+    '.rs' ||
+    '.go' ||
+    '.swift' ||
+    '.kt' ||
+    '.java' ||
+    '.json' ||
+    '.yaml' ||
+    '.yml' => CupertinoIcons.chevron_left_slash_chevron_right,
+    _ => CupertinoIcons.doc,
+  };
+}
+
+/// `/` 与 `@` 快捷指令浮层面板（支持键盘上下选择、Enter/Tab 确认与鼠标点击）
+class _QuickCommandOverlaySurface extends StatelessWidget {
+  const _QuickCommandOverlaySurface({
+    required this.headerTitle,
+    required this.emptyHint,
+    required this.items,
+    required this.selectedIndex,
+    required this.onHoverIndex,
+    required this.onSelect,
+  });
+
+  final String headerTitle;
+  final String emptyHint;
+  final List<_QuickCommandItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onHoverIndex;
+  final ValueChanged<_QuickCommandItem> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+
+    return Container(
+      width: 396,
+      constraints: const BoxConstraints(maxHeight: 286),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(color: tokens.border, width: 0.85),
+        boxShadow: [
+          BoxShadow(
+            color: CupertinoColors.black.withValues(
+              alpha: context.isDark ? 0.45 : 0.14,
+            ),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(widget.icon, size: 13, color: fg),
-                const SizedBox(width: 4),
                 Text(
-                  widget.label,
+                  headerTitle,
                   style: TextStyle(
-                    color: fg,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    color: tokens.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  isZh ? '↑↓ 选择 · Enter 确认' : '↑↓ Navigate · Enter Select',
+                  style: TextStyle(
+                    color: tokens.textTertiary,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w400,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ],
             ),
           ),
-        ),
+          Container(height: 0.6, color: tokens.borderSubtle),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+              child: Text(
+                emptyHint,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: tokens.textTertiary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w400,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            )
+          else
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(5),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < items.length; i++) ...[
+                      if (items[i].dividerBefore)
+                        Container(
+                          height: 0.6,
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          color: tokens.borderSubtle,
+                        ),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        onEnter: (_) => onHoverIndex(i),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onSelect(items[i]),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 6.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: i == selectedIndex
+                                  ? tokens.surfaceHover
+                                  : CupertinoColors.transparent,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  items[i].icon,
+                                  size: 14.5,
+                                  color: items[i].isSelected ||
+                                          i == selectedIndex
+                                      ? tokens.accent
+                                      : tokens.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        items[i].title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: items[i].isSelected
+                                              ? tokens.accent
+                                              : tokens.textPrimary,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                      if (items[i].subtitle != null &&
+                                          items[i].subtitle!.isNotEmpty) ...[
+                                        const SizedBox(height: 1.5),
+                                        Text(
+                                          items[i].subtitle!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: tokens.textTertiary,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w400,
+                                            decoration: TextDecoration.none,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                if (items[i].isSelected) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    CupertinoIcons.checkmark_alt,
+                                    size: 13.5,
+                                    color: tokens.accent,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

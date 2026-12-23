@@ -240,5 +240,30 @@ void main() {
       expect(withoutThinking, isNot(contains('推导过程 X')));
       expect(withoutThinking, contains('结论 Y'));
     });
+
+    test('VoiceTranscriptionService 过滤 Whisper 静音幻觉字幕与死循环重复输出', () {
+      expect(
+        VoiceTranscriptionService.filterWhisperHallucination(
+          '请不吝点赞 订阅 转发 打赏支持明镜与点点栏目',
+        ),
+        isEmpty,
+      );
+      expect(
+        VoiceTranscriptionService.filterWhisperHallucination(
+          'Subtitles by the Amara.org community',
+        ),
+        isEmpty,
+      );
+      expect(
+        VoiceTranscriptionService.filterWhisperHallucination(
+          '谢谢 谢谢 谢谢 谢谢 谢谢 谢谢',
+        ),
+        isEmpty,
+      );
+      expect(
+        VoiceTranscriptionService.filterWhisperHallucination('帮我分析这个 Flutter 项目'),
+        '帮我分析这个 Flutter 项目',
+      );
+    });
   });
 }

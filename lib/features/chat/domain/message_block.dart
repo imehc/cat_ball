@@ -40,6 +40,7 @@ sealed class MessageBlock {
         toolName: json['toolName'] as String? ?? '',
         content: json['content'] as String? ?? '',
         isError: json['isError'] as bool? ?? false,
+        durationMs: json['durationMs'] as int?,
       ),
       'citation' => CitationBlock(
         title: json['title'] as String? ?? '',
@@ -205,6 +206,7 @@ final class ToolResultBlock extends MessageBlock {
     required this.toolName,
     required this.content,
     this.isError = false,
+    this.durationMs,
   });
 
   /// 关联的调用 ID
@@ -219,6 +221,9 @@ final class ToolResultBlock extends MessageBlock {
   /// 工具执行是否失败
   final bool isError;
 
+  /// 工具执行耗时（毫秒）
+  final int? durationMs;
+
   @override
   String get type => 'tool_result';
 
@@ -229,6 +234,7 @@ final class ToolResultBlock extends MessageBlock {
     'toolName': toolName,
     'content': content,
     'isError': isError,
+    if (durationMs != null) 'durationMs': durationMs,
   };
 
   @override
@@ -237,10 +243,12 @@ final class ToolResultBlock extends MessageBlock {
       other.callId == callId &&
       other.toolName == toolName &&
       other.content == content &&
-      other.isError == isError;
+      other.isError == isError &&
+      other.durationMs == durationMs;
 
   @override
-  int get hashCode => Object.hash(type, callId, toolName, content, isError);
+  int get hashCode =>
+      Object.hash(type, callId, toolName, content, isError, durationMs);
 }
 
 /// 联网搜索 / 知识库参考引用来源块

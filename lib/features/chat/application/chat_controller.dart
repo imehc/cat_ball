@@ -26,14 +26,104 @@ import 'conversation_providers.dart';
 
 const _uuid = Uuid();
 
-/// 工具执行前权限审批回调签名（返回 `true` 允许执行，`false` 拒绝）
+/// 工具权限审批决策
+enum ToolApprovalDecision {
+  /// 拒绝本次工具执行
+  deny,
+
+  /// 仅允许本次执行
+  allowOnce,
+
+  /// 本会话内后续调用该工具均自动放行
+  allowSession,
+}
+
+/// 挂起中的单条内联工具权限申请（在输入框上方以 ChatGPT 桌面端风格呈现，不阻塞窗口）
+class PendingToolApproval {
+  const PendingToolApproval({
+    required this.id,
+    required this.conversationId,
+    required this.toolName,
+    required this.argumentsJson,
+  });
+
+  final String id;
+  final String conversationId;
+  final String toolName;
+  final String argumentsJson;
+}
+
+/// 按会话 ID 管理当前等待用户确认的工具权限申请
+class PendingToolApprovalNotifier
+    extends Notifier<Map<String, PendingToolApproval>> {
+  final Map<String, Completer<ToolApprovalDecision>> _completers = {};
+
+  @override
+  Map<String, PendingToolApproval> build() {
+    ref.onDispose(() {
+      for (final completer in _completers.values) {
+        if (!completer.isCompleted) {
+          completer.complete(ToolApprovalDecision.deny);
+        }
+      }
+      _completers.clear();
+    });
+    return const {};
+  }
+
+  /// 发起一次工具权限确认并异步等待用户选择
+  Future<ToolApprovalDecision> request({
+    required String conversationId,
+    required String toolName,
+    required String argumentsJson,
+  }) {
+    // 若该会话此前存在未完成审批，先安全取消
+    cancelForConversation(conversationId);
+    final req = PendingToolApproval(
+      id: _uuid.v4(),
+      conversationId: conversationId,
+      toolName: toolName,
+      argumentsJson: argumentsJson,
+    );
+    final completer = Completer<ToolApprovalDecision>();
+    _completers[conversationId] = completer;
+    state = {...state, conversationId: req};
+    return completer.future;
+  }
+
+  /// 用户点击「拒绝 / 允许 / 本会话始终允许」后回填结果
+  void resolve(String conversationId, ToolApprovalDecision decision) {
+    final completer = _completers.remove(conversationId);
+    if (state.containsKey(conversationId)) {
+      final next = Map<String, PendingToolApproval>.from(state)
+        ..remove(conversationId);
+      state = next;
+    }
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(decision);
+    }
+  }
+
+  /// 中止生成或销毁时取消等待中的审批
+  void cancelForConversation(String conversationId) {
+    resolve(conversationId, ToolApprovalDecision.deny);
+  }
+}
+
+final pendingToolApprovalProvider =
+    NotifierProvider<
+      PendingToolApprovalNotifier,
+      Map<String, PendingToolApproval>
+    >(PendingToolApprovalNotifier.new);
+
+/// 工具执行前权限审批回调签名（返回 `true` 允许执行，`false` 拒绝；主要用于测试注入）
 typedef ToolApprovalHandler =
     Future<bool> Function({
       required String toolName,
       required String argumentsJson,
     });
 
-/// 可由 UI 壳层注册的工具权限审批处理器（默认 `null` 表示无头测试环境自动放行）
+/// 可由 UI 壳层或测试注册的工具权限审批处理器（默认 `null` 表示使用内联 [pendingToolApprovalProvider]）
 class ToolApprovalHandlerNotifier extends Notifier<ToolApprovalHandler?> {
   @override
   ToolApprovalHandler? build() => null;
@@ -47,6 +137,40 @@ class ToolApprovalHandlerNotifier extends Notifier<ToolApprovalHandler?> {
 final toolApprovalHandlerProvider =
     NotifierProvider<ToolApprovalHandlerNotifier, ToolApprovalHandler?>(
       ToolApprovalHandlerNotifier.new,
+    );
+
+/// 标记是否已有前端 UI 挂载内联审批卡片（无头测试环境未挂载时自动放行，避免测试挂起）
+class InlineApprovalUiAttachedNotifier extends Notifier<bool> {
+  int _attachedCount = 0;
+
+  @override
+  bool build() => false;
+
+  /// 记录一个内联审批宿主组件已挂载（支持多实例切换时不闪烁掉线）
+  void attach() {
+    if (!ref.mounted) return;
+    _attachedCount++;
+    if (!state) state = true;
+  }
+
+  /// 记录一个内联审批宿主组件已卸载
+  void detach() {
+    if (!ref.mounted) return;
+    if (_attachedCount > 0) _attachedCount--;
+    final next = _attachedCount > 0;
+    if (state != next) state = next;
+  }
+
+  void setAttached(bool attached) {
+    if (!ref.mounted) return;
+    _attachedCount = attached ? 1 : 0;
+    if (state != attached) state = attached;
+  }
+}
+
+final inlineApprovalUiAttachedProvider =
+    NotifierProvider<InlineApprovalUiAttachedNotifier, bool>(
+      InlineApprovalUiAttachedNotifier.new,
     );
 
 /// 估算当前会话激活分支的上下文 Token 占用（自动计入历史压缩摘要）
@@ -108,11 +232,14 @@ class StreamingMessageState {
     this.thinkingText = '',
     this.thinkingSignature,
     this.contentText = '',
+    this.orderedBlocks = const [],
     this.toolCalls = const [],
     this.toolResults = const [],
+    this.toolCallStartedAt = const {},
     this.citations = const [],
     this.thinkingStartedAt,
     this.thinkingDurationMs,
+    this.isCurrentStepThinking = false,
     this.promptTokens,
     this.completionTokens,
   });
@@ -126,19 +253,28 @@ class StreamingMessageState {
   final String thinkingText;
   final String? thinkingSignature;
   final String contentText;
+
+  /// 严格按时间先后排列的内容块（支持“思考 → 文本 → 工具调用 → 文本 → 工具调用”交错渲染）
+  final List<MessageBlock> orderedBlocks;
   final List<ToolCallBlock> toolCalls;
   final List<ToolResultBlock> toolResults;
+
+  /// 各工具调用的实际开始执行时间（用于执行中实时跳动耗时）
+  final Map<String, DateTime> toolCallStartedAt;
   final List<CitationBlock> citations;
   final DateTime? thinkingStartedAt;
   final int? thinkingDurationMs;
+  final bool isCurrentStepThinking;
   final int? promptTokens;
   final int? completionTokens;
 
-  /// 当前是否正处于“思考中（正文尚未开始输出）”阶段
+  /// 当前是否正处于“思考中（本轮正文/工具尚未开始）”阶段
   bool get isThinkingActive =>
-      thinkingText.isNotEmpty &&
-      contentText.isEmpty &&
-      thinkingDurationMs == null;
+      isCurrentStepThinking ||
+      (thinkingText.isNotEmpty &&
+          contentText.isEmpty &&
+          toolCalls.isEmpty &&
+          thinkingDurationMs == null);
 
   /// 当前已累计的思考耗时（毫秒）
   int get currentThinkingElapsedMs {
@@ -149,6 +285,9 @@ class StreamingMessageState {
 
   /// 将当前内存态转为可渲染的 [MessageBlock] 列表
   List<MessageBlock> toBlocks() {
+    if (orderedBlocks.isNotEmpty) {
+      return [...orderedBlocks, ...citations];
+    }
     return [
       if (thinkingText.isNotEmpty)
         ThinkingBlock(
@@ -165,11 +304,16 @@ class StreamingMessageState {
     String? thinkingText,
     String? thinkingSignature,
     String? contentText,
+    List<MessageBlock>? orderedBlocks,
     List<ToolCallBlock>? toolCalls,
     List<ToolResultBlock>? toolResults,
+    Map<String, DateTime>? toolCallStartedAt,
     List<CitationBlock>? citations,
     DateTime? thinkingStartedAt,
+    bool clearThinkingStartedAt = false,
     int? thinkingDurationMs,
+    bool clearThinkingDurationMs = false,
+    bool? isCurrentStepThinking,
     int? promptTokens,
     int? completionTokens,
   }) {
@@ -183,11 +327,19 @@ class StreamingMessageState {
       thinkingText: thinkingText ?? this.thinkingText,
       thinkingSignature: thinkingSignature ?? this.thinkingSignature,
       contentText: contentText ?? this.contentText,
+      orderedBlocks: orderedBlocks ?? this.orderedBlocks,
       toolCalls: toolCalls ?? this.toolCalls,
       toolResults: toolResults ?? this.toolResults,
+      toolCallStartedAt: toolCallStartedAt ?? this.toolCallStartedAt,
       citations: citations ?? this.citations,
-      thinkingStartedAt: thinkingStartedAt ?? this.thinkingStartedAt,
-      thinkingDurationMs: thinkingDurationMs ?? this.thinkingDurationMs,
+      thinkingStartedAt: clearThinkingStartedAt
+          ? null
+          : (thinkingStartedAt ?? this.thinkingStartedAt),
+      thinkingDurationMs: clearThinkingDurationMs
+          ? null
+          : (thinkingDurationMs ?? this.thinkingDurationMs),
+      isCurrentStepThinking:
+          isCurrentStepThinking ?? this.isCurrentStepThinking,
       promptTokens: promptTokens ?? this.promptTokens,
       completionTokens: completionTokens ?? this.completionTokens,
     );
@@ -296,6 +448,9 @@ final chatDraftProvider = NotifierProvider<ChatDraftNotifier, ChatDraftState>(
 class ChatController extends Notifier<Map<String, StreamingMessageState>> {
   final Map<String, CancelToken> _cancelTokens = {};
   final Map<String, Timer> _throttleTimers = {};
+  final Map<String, Future<void>> _activeInferences = {};
+  final Map<String, int> _sendEpoch = {};
+  final Map<String, Set<String>> _sessionApprovedTools = {};
 
   @override
   Map<String, StreamingMessageState> build() {
@@ -308,6 +463,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         timer.cancel();
       }
       _throttleTimers.clear();
+      _activeInferences.clear();
+      _sendEpoch.clear();
+      _sessionApprovedTools.clear();
     });
     return const {};
   }
@@ -316,12 +474,15 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
   bool isStreaming(String? conversationId) =>
       conversationId != null && state.containsKey(conversationId);
 
-  /// 主动中止指定会话的流式生成
+  /// 主动中止指定会话的流式生成（并同步取消任何挂起中的工具权限审批）
   void stopGeneration(String conversationId) {
     final token = _cancelTokens[conversationId];
     if (token != null && !token.isCancelled) {
       token.cancel('user_cancelled');
     }
+    ref
+        .read(pendingToolApprovalProvider.notifier)
+        .cancelForConversation(conversationId);
   }
 
   /// 解析当前会话生效的模型配置（优先会话绑定 -> 草稿选择 -> 全局默认模型）
@@ -422,14 +583,27 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         ? null
         : await db.conversationDao.getConversationById(activeId);
 
-    if (activeId != null && isStreaming(activeId)) return;
-
     final model = await resolveActiveModel(conversation: conversation);
     if (model == null) {
       throw const LlmException(
         kind: LlmErrorKind.unsupported,
         message: '尚未配置可用模型，请先前往设置添加服务商并启用模型',
       );
+    }
+
+    // 支持在生成过程中继续多次发送消息：若当前会话正在流式输出，先平滑中止并等待旧流落库收尾
+    if (activeId != null &&
+        (isStreaming(activeId) || _activeInferences.containsKey(activeId))) {
+      final epoch = (_sendEpoch[activeId] ?? 0) + 1;
+      _sendEpoch[activeId] = epoch;
+      stopGeneration(activeId);
+      final prevInference = _activeInferences[activeId];
+      if (prevInference != null) {
+        try {
+          await prevInference;
+        } catch (_) {}
+      }
+      conversation = await db.conversationDao.getConversationById(activeId);
     }
 
     final initialTitleSource = trimmed.isNotEmpty
@@ -549,6 +723,23 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       parentId: userParentId,
     );
     conversation = await _saveBranchState(conversation, branchState);
+
+    final convId = conversation.id;
+    final myEpoch = (_sendEpoch[convId] ?? 0) + 1;
+    _sendEpoch[convId] = myEpoch;
+
+    // 若用户刚刚连续发送了多条消息，先等待前一条推理彻底退出，再由最新一条触发统一推理
+    if (_activeInferences.containsKey(convId)) {
+      stopGeneration(convId);
+      try {
+        await _activeInferences[convId];
+      } catch (_) {}
+      if (_sendEpoch[convId] != myEpoch) {
+        return;
+      }
+      conversation =
+          await db.conversationDao.getConversationById(convId) ?? conversation;
+    }
 
     // 2. 启动流式推理（回复挂载在该用户消息节点下）
     final succeeded = await _runStreamingInference(
@@ -910,8 +1101,27 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     return true;
   }
 
-  /// 核心流式推理管线（支持自动压缩上下文、响应模式、显式 Skill 与权限审批）
+  /// 核心流式推理管线（支持自动压缩上下文、响应模式、显式 Skill、工作区目录工具与内联权限审批）
   Future<bool> _runStreamingInference({
+    required ConversationEntity conversation,
+    required ModelConfigEntity model,
+    String? parentMessageId,
+  }) {
+    final future = _runStreamingInferenceBody(
+      conversation: conversation,
+      model: model,
+      parentMessageId: parentMessageId,
+    );
+    _activeInferences[conversation.id] = future;
+    future.whenComplete(() {
+      if (identical(_activeInferences[conversation.id], future)) {
+        _activeInferences.remove(conversation.id);
+      }
+    });
+    return future;
+  }
+
+  Future<bool> _runStreamingInferenceBody({
     required ConversationEntity conversation,
     required ModelConfigEntity model,
     String? parentMessageId,
@@ -1004,7 +1214,26 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     final llmMessages = <LlmMessageInput>[];
     for (final item in validHistory) {
-      llmMessages.add(await _toLlmMessageInputAsync(item));
+      final converted = await _toLlmMessageInputAsync(item);
+      // 合并连续的多条用户消息，确保支持 Anthropic / Gemini 等要求角色交替的协议
+      if (converted.role == 'user' &&
+          llmMessages.isNotEmpty &&
+          llmMessages.last.role == 'user') {
+        final prev = llmMessages.removeLast();
+        final mergedText = [
+          if (prev.text.isNotEmpty) prev.text,
+          if (converted.text.isNotEmpty) converted.text,
+        ].join('\n\n');
+        llmMessages.add(
+          LlmMessageInput(
+            role: 'user',
+            text: mergedText,
+            attachments: [...prev.attachments, ...converted.attachments],
+          ),
+        );
+      } else {
+        llmMessages.add(converted);
+      }
     }
 
     // 仅当模型具备推理能力或用户显式开启思考时传递 thinkingEffort
@@ -1034,12 +1263,96 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final seenCitationUrls = <String>{};
     final allToolCalls = <ToolCallBlock>[];
     final allToolResults = <ToolResultBlock>[];
+    final toolStartTimes = <String, DateTime>{};
+    final committedBlocks = <MessageBlock>[];
+
+    // 当前推理轮次的临时缓冲（用于保证“思考 → 文本 → 工具调用 → 文本 → 工具调用”严格按时间顺序落块）
+    var stepThinkingBuf = StringBuffer();
+    var stepSignatureBuf = StringBuffer();
+    var stepTextBuf = StringBuffer();
+    DateTime? stepThinkingStartedAt;
+    int? stepThinkingDurationMs;
+    var totalThinkingMs = 0;
+
+    List<MessageBlock> buildLiveOrderedBlocks() {
+      return List.unmodifiable([
+        ...committedBlocks,
+        if (stepThinkingBuf.isNotEmpty)
+          ThinkingBlock(
+            text: stepThinkingBuf.toString(),
+            durationMs: stepThinkingDurationMs ??
+                (stepThinkingStartedAt != null
+                    ? DateTime.now()
+                        .difference(stepThinkingStartedAt!)
+                        .inMilliseconds
+                    : null),
+            signature: stepSignatureBuf.isEmpty
+                ? null
+                : stepSignatureBuf.toString(),
+          ),
+        if (stepTextBuf.isNotEmpty) TextBlock(text: stepTextBuf.toString()),
+      ]);
+    }
+
+    void commitCurrentStepSegments() {
+      if (stepThinkingBuf.isNotEmpty) {
+        final duration = stepThinkingDurationMs ??
+            (stepThinkingStartedAt != null
+                ? DateTime.now()
+                    .difference(stepThinkingStartedAt!)
+                    .inMilliseconds
+                : null);
+        if (duration != null) totalThinkingMs += duration;
+        committedBlocks.add(
+          ThinkingBlock(
+            text: stepThinkingBuf.toString(),
+            durationMs: duration,
+            signature: stepSignatureBuf.isEmpty
+                ? null
+                : stepSignatureBuf.toString(),
+          ),
+        );
+      }
+      if (stepTextBuf.isNotEmpty) {
+        committedBlocks.add(TextBlock(text: stepTextBuf.toString()));
+      }
+      stepThinkingBuf = StringBuffer();
+      stepSignatureBuf = StringBuffer();
+      stepTextBuf = StringBuffer();
+      stepThinkingStartedAt = null;
+      stepThinkingDurationMs = null;
+    }
 
     var finalStatus = 'completed';
     ErrorBlock? errorBlock;
 
     try {
-      // 1. 组装系统提示词：原系统提示词 + 压缩历史摘要 + 响应模式指令 + 已选技能正文 + 可用技能目录
+      // 解析当前会话所属工作区的本地文件夹列表（桌面端支持关联多个本地目录）
+      var workspaceDirs = const <String>[];
+      final workspaceId = conversation.folderName;
+      if (workspaceId != null && workspaceId.isNotEmpty) {
+        for (final ws in ref.read(workspacesProvider)) {
+          if (ws.id == workspaceId && ws.hasDirectory) {
+            workspaceDirs = ws.directoryPaths;
+            break;
+          }
+        }
+      }
+
+      String? workspacePromptSection;
+      if (workspaceDirs.length == 1) {
+        workspacePromptSection =
+            '当前工作区本地目录：${workspaceDirs.first}\n你可以使用 `workspace_list_files`、`workspace_read_file`、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑该目录中的文件。';
+      } else if (workspaceDirs.length > 1) {
+        final lines = [
+          for (var i = 0; i < workspaceDirs.length; i++)
+            '${i + 1}. ${workspaceDirs[i]}',
+        ].join('\n');
+        workspacePromptSection =
+            '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n你可以使用 `workspace_list_files`、`workspace_read_file`、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑这些目录中的文件；可通过可选参数 `workspace_root` 指定目标目录（完整路径或文件夹名），或直接传入位于任一关联目录内的绝对路径。';
+      }
+
+      // 1. 组装系统提示词：原系统提示词 + 工作区目录 + 压缩历史摘要 + 响应模式指令 + 已选技能正文 + 可用技能目录
       final allSkills = ref.read(skillsProvider);
       final selectedSkills = allSkills
           .where((s) => s.enabled && params.activeSkillIds.contains(s.id))
@@ -1051,6 +1364,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       final promptSections = <String>[
         if (systemPrompt != null && systemPrompt.trim().isNotEmpty)
           systemPrompt.trim(),
+        ?workspacePromptSection,
         ?compressedSummaryBlock,
         if (params.responseMode == ChatResponseMode.answerOnly)
           '当前处于【仅回答模式】：请直接基于已有信息清晰作答，不要调用任何外部工具或执行操作。',
@@ -1071,10 +1385,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           ? null
           : promptSections.join('\n\n');
 
-      final enableNativeSearch =
+      final enableWebTools =
           params.enableWebSearch &&
-          model.supportsWebSearch &&
           params.responseMode != ChatResponseMode.answerOnly;
+      final enableNativeSearch = enableWebTools && model.supportsWebSearch;
 
       // 2. 组装可用工具列表（仅回答模式禁用工具；计划模式过滤写入/变更类工具）
       final builtinToolsService = ref.read(builtinAgentToolsServiceProvider);
@@ -1088,7 +1402,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           toolServerMap = const {};
           return;
         }
-        var builtinDefs = builtinToolsService.getToolDefinitions();
+        var builtinDefs = builtinToolsService.getToolDefinitions(
+          enableWebTools: enableWebTools,
+          workspaceDirectories: workspaceDirs,
+        );
         if (params.responseMode == ChatResponseMode.plan) {
           builtinDefs = builtinDefs
               .where((t) => !_isRiskyOrMutatingTool(t.name))
@@ -1135,7 +1452,11 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         );
 
         final stepToolBuilders = <int, _ToolCallAccumulator>{};
-        final stepTextBuf = StringBuffer();
+        stepThinkingBuf = StringBuffer();
+        stepSignatureBuf = StringBuffer();
+        stepTextBuf = StringBuffer();
+        stepThinkingStartedAt = null;
+        stepThinkingDurationMs = null;
 
         final stream = ref
             .read(llmProtocolRegistryProvider)
@@ -1149,37 +1470,47 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           switch (event) {
             case ThinkingDeltaEvent(:final delta, :final signature):
               if (delta.isNotEmpty) {
-                draft = draft.copyWith(
-                  thinkingStartedAt: draft.thinkingStartedAt ?? DateTime.now(),
-                );
+                stepThinkingStartedAt ??= DateTime.now();
                 thinkingBuf.write(delta);
+                stepThinkingBuf.write(delta);
               }
               if (signature != null && signature.isNotEmpty) {
                 signatureBuf.write(signature);
+                stepSignatureBuf.write(signature);
               }
               draft = draft.copyWith(
+                thinkingStartedAt: stepThinkingStartedAt,
+                clearThinkingDurationMs: true,
+                isCurrentStepThinking: true,
                 thinkingText: thinkingBuf.toString(),
                 thinkingSignature: signatureBuf.isEmpty
                     ? null
                     : signatureBuf.toString(),
+                orderedBlocks: buildLiveOrderedBlocks(),
               );
               _setStreamingState(conversation.id, draft);
 
             case ContentDeltaEvent(:final delta):
               if (delta.isEmpty) continue;
               final transitioned =
-                  draft.thinkingStartedAt != null &&
-                  draft.thinkingDurationMs == null;
+                  stepThinkingStartedAt != null &&
+                  stepThinkingDurationMs == null;
               if (transitioned) {
-                draft = draft.copyWith(
-                  thinkingDurationMs: DateTime.now()
-                      .difference(draft.thinkingStartedAt!)
-                      .inMilliseconds,
-                );
+                stepThinkingDurationMs = DateTime.now()
+                    .difference(stepThinkingStartedAt!)
+                    .inMilliseconds;
               }
               stepTextBuf.write(delta);
+              if (contentBuf.isNotEmpty && stepTextBuf.length == delta.length) {
+                contentBuf.write('\n\n');
+              }
               contentBuf.write(delta);
-              draft = draft.copyWith(contentText: contentBuf.toString());
+              draft = draft.copyWith(
+                thinkingDurationMs: stepThinkingDurationMs,
+                isCurrentStepThinking: false,
+                contentText: contentBuf.toString(),
+                orderedBlocks: buildLiveOrderedBlocks(),
+              );
               _setStreamingState(
                 conversation.id,
                 draft,
@@ -1207,6 +1538,12 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
               :final name,
               :final argumentsDelta,
             ):
+              if (stepThinkingStartedAt != null &&
+                  stepThinkingDurationMs == null) {
+                stepThinkingDurationMs = DateTime.now()
+                    .difference(stepThinkingStartedAt!)
+                    .inMilliseconds;
+              }
               final acc = stepToolBuilders.putIfAbsent(
                 index,
                 () => _ToolCallAccumulator(),
@@ -1244,15 +1581,25 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         }
         if (stepCalls.isEmpty) break;
 
+        // 先将本轮工具调用之前产生的思考/正文文本固化在时间线前部，再追加工具调用块
+        final stepTextForContext = stepTextBuf.toString();
+        commitCurrentStepSegments();
         allToolCalls.addAll(stepCalls);
-        draft = draft.copyWith(toolCalls: List.unmodifiable(allToolCalls));
+        committedBlocks.addAll(stepCalls);
+        draft = draft.copyWith(
+          isCurrentStepThinking: false,
+          clearThinkingStartedAt: true,
+          clearThinkingDurationMs: true,
+          toolCalls: List.unmodifiable(allToolCalls),
+          orderedBlocks: List.unmodifiable(committedBlocks),
+        );
         _setStreamingState(conversation.id, draft, immediate: true);
 
         // 将本轮 assistant 工具调用追加进上下文
         workingMessages.add(
           LlmMessageInput(
             role: 'assistant',
-            text: stepTextBuf.toString(),
+            text: stepTextForContext,
             toolCalls: [
               for (final tc in stepCalls)
                 LlmToolCallInput(
@@ -1264,11 +1611,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           ),
         );
 
-        // 逐个执行内置 Agent 工具或外部 MCP 工具并将结果回填至上下文（遵循当前会话权限模式）
+        // 逐个执行内置 Agent 工具或外部 MCP 工具并将结果回填至上下文（遵循当前会话权限模式 + 本会话白名单）
         final mcpClient = ref.read(mcpClientServiceProvider);
         final approvalHandler = ref.read(toolApprovalHandlerProvider);
+        final inlineUiAttached = ref.read(inlineApprovalUiAttachedProvider);
+        final sessionAllowed = _sessionApprovedTools.putIfAbsent(
+          conversation.id,
+          () => <String>{},
+        );
         var shouldRefreshMcpTools = false;
         for (final tc in stepCalls) {
+          if (cancelToken.isCancelled) break;
           Map<String, dynamic> parsedArgs = const {};
           try {
             final decoded = jsonDecode(tc.argumentsJson);
@@ -1276,18 +1629,38 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           } catch (_) {}
 
           final isBuiltin = builtinToolsService.isBuiltinTool(tc.toolName);
-          final needsApproval = _requiresUserApproval(
-            mode: params.permissionMode,
-            toolName: tc.toolName,
-            isBuiltin: isBuiltin,
-          );
+          final needsApproval =
+              !sessionAllowed.contains(tc.toolName) &&
+              _requiresUserApproval(
+                mode: params.permissionMode,
+                toolName: tc.toolName,
+                isBuiltin: isBuiltin,
+              );
 
           McpToolExecutionResult execResult;
-          if (needsApproval && approvalHandler != null) {
-            final allowed = await approvalHandler(
-              toolName: tc.toolName,
-              argumentsJson: tc.argumentsJson,
-            );
+          if (needsApproval) {
+            var allowed = true;
+            if (approvalHandler != null) {
+              allowed = await approvalHandler(
+                toolName: tc.toolName,
+                argumentsJson: tc.argumentsJson,
+              );
+            } else if (inlineUiAttached) {
+              final decision = await ref
+                  .read(pendingToolApprovalProvider.notifier)
+                  .request(
+                    conversationId: conversation.id,
+                    toolName: tc.toolName,
+                    argumentsJson: tc.argumentsJson,
+                  );
+              if (decision == ToolApprovalDecision.allowSession) {
+                sessionAllowed.add(tc.toolName);
+                allowed = true;
+              } else {
+                allowed = decision == ToolApprovalDecision.allowOnce;
+              }
+            }
+            if (cancelToken.isCancelled) break;
             if (!allowed) {
               execResult = const McpToolExecutionResult(
                 content: '用户拒绝了该工具的执行请求。',
@@ -1298,6 +1671,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                 toolName: tc.toolName,
                 content: execResult.content,
                 isError: true,
+                durationMs: 0,
               );
               allToolResults.add(resultBlock);
               draft = draft.copyWith(
@@ -1316,11 +1690,20 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             }
           }
 
+          // 记录工具实际开始执行时间，通知 UI 启动实时计时器
+          toolStartTimes[tc.callId] = DateTime.now();
+          draft = draft.copyWith(
+            toolCallStartedAt: Map.unmodifiable(toolStartTimes),
+          );
+          _setStreamingState(conversation.id, draft, immediate: true);
+          final toolStopwatch = Stopwatch()..start();
+
           if (isBuiltin) {
             final builtinRes = await builtinToolsService.execute(
               toolName: tc.toolName,
               arguments: parsedArgs,
               cancelToken: cancelToken,
+              workspaceDirectories: workspaceDirs,
             );
             if (builtinRes.mcpConfigChanged) {
               shouldRefreshMcpTools = true;
@@ -1346,11 +1729,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             }
           }
 
+          toolStopwatch.stop();
           final resultBlock = ToolResultBlock(
             callId: tc.callId,
             toolName: tc.toolName,
             content: execResult.content,
             isError: execResult.isError,
+            durationMs: toolStopwatch.elapsedMilliseconds,
           );
           allToolResults.add(resultBlock);
           draft = draft.copyWith(
@@ -1391,28 +1776,37 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       _cancelTokens.remove(conversation.id);
       _throttleTimers.remove(conversation.id)?.cancel();
 
+      // 将最后一轮未固化的思考/正文块按顺序收尾
+      commitCurrentStepSegments();
+
       // 计算最终思考耗时与总延迟
       final finishedAt = DateTime.now();
       final totalLatencyMs = finishedAt.difference(startedAt).inMilliseconds;
-      final finalThinkingMs =
-          draft.thinkingDurationMs ??
-          (draft.thinkingStartedAt != null
-              ? finishedAt.difference(draft.thinkingStartedAt!).inMilliseconds
-              : null);
+      final finalThinkingMs = totalThinkingMs > 0 ? totalThinkingMs : null;
 
-      final finalBlocks = <MessageBlock>[
-        if (thinkingBuf.isNotEmpty)
-          ThinkingBlock(
-            text: thinkingBuf.toString(),
-            durationMs: finalThinkingMs,
-            signature: signatureBuf.isEmpty ? null : signatureBuf.toString(),
-          ),
-        ...allToolCalls,
-        ...allToolResults,
-        if (contentBuf.isNotEmpty) TextBlock(text: contentBuf.toString()),
-        ...citations,
-        ?errorBlock,
-      ];
+      // 保持时间线顺序组装落库块，并将每个 ToolResultBlock 紧随其对应的 ToolCallBlock 存储
+      final resultsByCallId = {
+        for (final tr in allToolResults) tr.callId: tr,
+      };
+      final appendedResultIds = <String>{};
+      final finalBlocks = <MessageBlock>[];
+      for (final block in committedBlocks) {
+        finalBlocks.add(block);
+        if (block is ToolCallBlock) {
+          final res = resultsByCallId[block.callId];
+          if (res != null && appendedResultIds.add(res.callId)) {
+            finalBlocks.add(res);
+          }
+        }
+      }
+      for (final tr in allToolResults) {
+        if (appendedResultIds.add(tr.callId)) {
+          finalBlocks.add(tr);
+        }
+      }
+      finalBlocks
+        ..addAll(citations)
+        ..addAll([?errorBlock]);
 
       // 只要产生了任意内容、思考或错误就落库保存并挂接到分支树
       if (finalBlocks.isNotEmpty) {
@@ -1636,6 +2030,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         lower.contains('delete') ||
         lower.contains('remove') ||
         lower.contains('create') ||
+        lower.contains('save_') ||
         lower.contains('install') ||
         lower.contains('add_mcp') ||
         lower.contains('exec') ||
@@ -1648,7 +2043,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         lower.contains('patch');
   }
 
-  /// 按会话权限模式判定本次工具调用是否需要弹窗请求用户批准
+  /// 按会话权限模式判定本次工具调用是否需要请求用户批准
   static bool _requiresUserApproval({
     required AgentPermissionMode mode,
     required String toolName,
@@ -1657,9 +2052,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     if (mode == AgentPermissionMode.fullAccess) return false;
     final isReadOnlyBuiltin =
         isBuiltin &&
-        (toolName == BuiltinAgentToolsService.toolUseSkill ||
-            toolName == BuiltinAgentToolsService.toolListSkills ||
-            toolName == BuiltinAgentToolsService.toolListMcpServers);
+        BuiltinAgentToolsService.readOnlyBuiltinToolNames.contains(toolName);
     if (isReadOnlyBuiltin) return false;
     if (mode == AgentPermissionMode.askApproval) return true;
     return _isRiskyOrMutatingTool(toolName);

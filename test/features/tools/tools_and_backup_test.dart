@@ -7,6 +7,7 @@ import 'package:cat_ball/core/database/database_providers.dart';
 import 'package:cat_ball/core/storage/attachment_storage.dart';
 import 'package:cat_ball/core/storage/secure_storage.dart';
 import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/features/settings/application/backup_sync_service.dart';
 import 'package:cat_ball/features/settings/application/cache_service.dart';
@@ -186,6 +187,172 @@ void main() {
       expect(addMcpRes.isError, isFalse);
       expect(addMcpRes.mcpConfigChanged, isTrue);
       expect(container.read(mcpServersProvider).single.name, 'docs-mcp');
+
+      final delMcpRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolDeleteMcpServer,
+        arguments: {'name': 'docs-mcp'},
+      );
+      expect(delMcpRes.isError, isFalse);
+      expect(container.read(mcpServersProvider), isEmpty);
+
+      final delSkillRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolDeleteSkill,
+        arguments: {'name': 'sql-audit'},
+      );
+      expect(delSkillRes.isError, isFalse);
+      expect(container.read(skillsProvider), isEmpty);
+    });
+
+    test('AI 可对助手预设进行增删改查并持久化到本地数据库，同时支持工作区目录读写与越界拦截', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final db = AppDatabase.inMemory();
+      final wsDir = await Directory.systemTemp.createTemp('catball_ws_');
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          appDatabaseProvider.overrideWithValue(db),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+        if (await wsDir.exists()) await wsDir.delete(recursive: true);
+      });
+
+      final tools = container.read(builtinAgentToolsServiceProvider);
+
+      // 1. AI 创建、更新、查询、删除本地助手预设
+      final createPreset = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolSaveAssistantPreset,
+        arguments: {
+          'name': 'Rust 顾问',
+          'description': '系统编程与内存安全',
+          'system_prompt': 'You are a Rust expert.',
+          'temperature': 0.3,
+        },
+      );
+      expect(createPreset.isError, isFalse);
+      expect(createPreset.content, contains('"created"'));
+
+      final updatePreset = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolSaveAssistantPreset,
+        arguments: {
+          'name': 'Rust 顾问',
+          'description': '升级版',
+          'system_prompt': 'You are a senior Rust architect.',
+        },
+      );
+      expect(updatePreset.isError, isFalse);
+      expect(updatePreset.content, contains('"updated"'));
+
+      final listPresets = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolListAssistantPresets,
+        arguments: const {},
+      );
+      expect(listPresets.content, contains('senior Rust architect'));
+
+      final delPreset = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolDeleteAssistantPreset,
+        arguments: {'name': 'Rust 顾问'},
+      );
+      expect(delPreset.isError, isFalse);
+      expect(await db.assistantDao.getAllAssistants(), isEmpty);
+
+      // 2. 工作区本地文件夹写入、读取、搜索与路径穿越防御
+      final writeRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceWriteFile,
+        arguments: {
+          'relative_path': 'notes/plan.md',
+          'content': 'line1\nhello gomao workspace\n',
+        },
+        workspaceDirectory: wsDir.path,
+      );
+      expect(writeRes.isError, isFalse);
+
+      final readRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceReadFile,
+        arguments: {'relative_path': 'notes/plan.md'},
+        workspaceDirectory: wsDir.path,
+      );
+      expect(readRes.isError, isFalse);
+      expect(readRes.content, contains('hello gomao workspace'));
+
+      final searchRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceSearchFiles,
+        arguments: {'query': 'gomao'},
+        workspaceDirectory: wsDir.path,
+      );
+      expect(searchRes.isError, isFalse);
+      expect(searchRes.content, contains('notes/plan.md'));
+
+      // 越界访问应被拒绝
+      final escapeRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceReadFile,
+        arguments: {'relative_path': '../../etc/passwd'},
+        workspaceDirectory: wsDir.path,
+      );
+      expect(escapeRes.isError, isTrue);
+
+      // 3. 多文件夹工作区支持（多目录列举、指定 workspace_root 读写、跨目录搜索与越界防护）
+      final wsDir2 = await Directory.systemTemp.createTemp('catball_ws2_');
+      addTearDown(() async {
+        if (await wsDir2.exists()) await wsDir2.delete(recursive: true);
+      });
+      final writeSecondRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceWriteFile,
+        arguments: {
+          'workspace_root': wsDir2.path,
+          'relative_path': 'docs/readme.txt',
+          'content': 'multi-folder gomao token\n',
+        },
+        workspaceDirectories: [wsDir.path, wsDir2.path],
+      );
+      expect(writeSecondRes.isError, isFalse);
+
+      final listAllRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceListFiles,
+        arguments: const {},
+        workspaceDirectories: [wsDir.path, wsDir2.path],
+      );
+      expect(listAllRes.isError, isFalse);
+      expect(listAllRes.content, contains('notes/plan.md'));
+      expect(listAllRes.content, contains('docs/readme.txt'));
+
+      final searchAllRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceSearchFiles,
+        arguments: {'query': 'gomao'},
+        workspaceDirectories: [wsDir.path, wsDir2.path],
+      );
+      expect(searchAllRes.isError, isFalse);
+      expect(searchAllRes.content, contains('notes/plan.md'));
+      expect(searchAllRes.content, contains('docs/readme.txt'));
+
+      // ChatWorkspace 多目录序列化与旧版单目录平滑迁移
+      final legacyWs = ChatWorkspace.fromJson({
+        'id': 'ws-legacy',
+        'name': '自定义分组',
+        'directoryPath': wsDir.path,
+        'createdAt': DateTime(2026, 1, 1).toIso8601String(),
+      });
+      expect(legacyWs.directoryPaths, [wsDir.path]);
+      final multiWs = legacyWs.copyWith(
+        directoryPaths: [wsDir.path, wsDir2.path, wsDir.path],
+      );
+      expect(multiWs.directoryPaths.length, 2);
+      final restored = ChatWorkspace.fromJson(multiWs.toJson());
+      expect(restored.directoryPaths, [wsDir.path, wsDir2.path]);
+
+      // ToolResultBlock 执行耗时序列化往返
+      const tr = ToolResultBlock(
+        callId: 'c1',
+        toolName: 'workspace_read_file',
+        content: 'ok',
+        durationMs: 342,
+      );
+      final decodedTr = MessageBlock.fromJson(tr.toJson()) as ToolResultBlock;
+      expect(decodedTr.durationMs, 342);
+      expect(decodedTr, tr);
     });
   });
 

@@ -377,7 +377,7 @@ class _McpServerCard extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final testing = useState(false);
-    final toolsExpanded = useState(true);
+    final toolsExpanded = useState(false);
     final connectError = useState<String?>(null);
     final discoveredTools = ref.watch(mcpDiscoveredToolsProvider)[server.id];
     final tokens = context.tokens;
@@ -393,7 +393,6 @@ class _McpServerCard extends HookConsumerWidget {
         ref
             .read(mcpDiscoveredToolsProvider.notifier)
             .setTools(server.id, tools);
-        toolsExpanded.value = true;
         if (!silentToast && context.mounted) {
           GomaoToast.show(
             context,
@@ -634,7 +633,7 @@ class _McpServerCard extends HookConsumerWidget {
               ),
             ),
           ],
-          // 连接成功后直接展示该 MCP 服务提供的工具名称与说明
+          // 默认折叠，点击「工具 (N)」按需展开并在高度受限区域内滚动展示
           if (discoveredTools != null &&
               discoveredTools.isNotEmpty &&
               toolsExpanded.value) ...[
@@ -643,53 +642,60 @@ class _McpServerCard extends HookConsumerWidget {
               margin: const EdgeInsets.symmetric(vertical: 10),
               color: tokens.borderSubtle,
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final tool in discoveredTools)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceSecondary,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          tool.name,
-                          style: TextStyle(
-                            color: tokens.textPrimary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: 'monospace',
-                            decoration: TextDecoration.none,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final tool in discoveredTools)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusSm,
                           ),
                         ),
-                        if (tool.description.trim().isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            tool.description.trim(),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: tokens.textSecondary,
-                              fontSize: 11.5,
-                              height: 1.35,
-                              decoration: TextDecoration.none,
-                              fontWeight: FontWeight.w400,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tool.name,
+                              style: TextStyle(
+                                color: tokens.textPrimary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: 'monospace',
+                                decoration: TextDecoration.none,
+                              ),
                             ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
+                            if (tool.description.trim().isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                tool.description.trim(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.textSecondary,
+                                  fontSize: 11.5,
+                                  height: 1.35,
+                                  decoration: TextDecoration.none,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ],
         ],

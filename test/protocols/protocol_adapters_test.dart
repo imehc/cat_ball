@@ -222,6 +222,48 @@ void main() {
       expect(events.whereType<CitationEvent>().single.url, 'https://dart.dev');
       expect(events.whereType<UsageEvent>().single.promptTokens, 15);
     });
+
+    test('工具调用续写时在 input 中成对写入 function_call 与 function_call_output', () {
+      final adapter = OpenAiResponsesAdapter();
+      const req = LlmChatRequest(
+        modelId: 'gpt-5.2',
+        messages: [
+          LlmMessageInput(role: 'user', text: '查看天气'),
+          LlmMessageInput(
+            role: 'assistant',
+            text: '',
+            toolCalls: [
+              LlmToolCallInput(
+                id: 'call_123',
+                name: 'web_search',
+                argumentsJson: '{"query":"weather"}',
+              ),
+            ],
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: '{"results":[]}',
+            toolCallId: 'call_123',
+            toolName: 'web_search',
+          ),
+        ],
+      );
+
+      final body = adapter.buildRequestBody(req);
+      final input = body['input'] as List<dynamic>;
+      final callItem = input
+          .whereType<Map<String, dynamic>>()
+          .where((m) => m['type'] == 'function_call')
+          .single;
+      final outItem = input
+          .whereType<Map<String, dynamic>>()
+          .where((m) => m['type'] == 'function_call_output')
+          .single;
+      expect(callItem['call_id'], 'call_123');
+      expect(callItem['name'], 'web_search');
+      expect(outItem['call_id'], 'call_123');
+      expect(outItem['output'], '{"results":[]}');
+    });
   });
 
   group('AnthropicAdapter', () {

@@ -82,14 +82,55 @@ class AssistantsSettingsView extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 16),
-            for (final assistant in assistants) ...[
-              _AssistantCard(
-                assistant: assistant,
-                onEdit: () => openEditor(existing: assistant),
-                onDelete: () => _confirmDelete(context, ref, assistant),
-              ),
-              const SizedBox(height: 10),
-            ],
+            if (assistants.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 28,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  border: Border.all(color: tokens.borderSubtle, width: 0.8),
+                ),
+                child: Column(
+                  children: [
+                    Icon(
+                      CupertinoIcons.sparkles,
+                      size: 26,
+                      color: tokens.textTertiary,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      l10n.addAssistant,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.assistantDescHint,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: tokens.textTertiary,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              for (final assistant in assistants) ...[
+                _AssistantCard(
+                  assistant: assistant,
+                  onEdit: () => openEditor(existing: assistant),
+                  onDelete: () => _confirmDelete(context, ref, assistant),
+                ),
+                const SizedBox(height: 10),
+              ],
           ],
         );
       },

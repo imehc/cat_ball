@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,11 +16,26 @@ import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../application/conversation_providers.dart';
 import '../../domain/workspace.dart';
 
-/// 左侧会话与工作区导航侧边栏（参考 ChatGPT 桌面端结构）
+/// 在系统文件管理器中打开指定工作区目录（macOS Finder / Windows Explorer / Linux 文件管理器）
+Future<void> revealFolderInFileManager(String directoryPath) async {
+  final trimmed = directoryPath.trim();
+  if (trimmed.isEmpty || !PlatformUtils.isDesktop) return;
+  try {
+    if (PlatformUtils.isMacOS) {
+      await Process.run('open', [trimmed]);
+    } else if (PlatformUtils.isWindows) {
+      await Process.run('explorer', [trimmed]);
+    } else if (PlatformUtils.isLinux) {
+      await Process.run('xdg-open', [trimmed]);
+    }
+  } catch (_) {}
+}
+
+/// 左侧会话与多级工作区树形导航侧边栏
 ///
-/// - 顶部去除冗余品牌文案，macOS 端保留红绿灯拖拽安全区并在右侧放置折叠/新建图标；
-/// - 内置「工作区」分组与按时间归类的会话列表（置顶 / 今天 / 昨天 / 近 7 天 / 更早）；
-/// - 桌面端全面采用原生锚点悬浮菜单（右键或点击 `...`），移动端保留长按 `CupertinoActionSheet`。
+/// - 工作区支持绑定桌面端本地文件夹，并可多级折叠/展开直接查看其下属会话；
+/// - 会话右键/`...` 菜单采用多级级联「移至工作区 >」子菜单；
+/// - 顶部保留 macOS 红绿灯安全区与折叠/新建图标。
 class ConversationSidebar extends HookConsumerWidget {
   const ConversationSidebar({
     super.key,
@@ -62,6 +80,7 @@ class ConversationSidebar extends HookConsumerWidget {
     final activeWorkspaceId = ref.watch(activeWorkspaceIdProvider);
     final searchController = useTextEditingController(text: searchQuery);
     final listScrollController = useScrollController();
+    final expandedWorkspaces = useState<Set<String>>({});
 
     useEffect(() {
       if (searchController.text != searchQuery) {
@@ -70,21 +89,57 @@ class ConversationSidebar extends HookConsumerWidget {
       return null;
     }, [searchQuery]);
 
+    // 选中工作区或工作区内的会话时自动展开该工作区节点
+    useEffect(() {
+      String? targetWs = activeWorkspaceId;
+      if (targetWs == null && activeId != null) {
+        final list = conversationsAsync.value;
+        if (list != null) {
+          for (final c in list) {
+            if (c.id == activeId &&
+                c.folderName != null &&
+                c.folderName!.isNotEmpty) {
+              targetWs = c.folderName;
+              break;
+            }
+          }
+        }
+      }
+      if (targetWs != null && !expandedWorkspaces.value.contains(targetWs)) {
+        expandedWorkspaces.value = {...expandedWorkspaces.value, targetWs};
+      }
+      return null;
+    }, [activeWorkspaceId, activeId]);
+
     final isMacDesktop = isDesktopPane && PlatformUtils.isMacOS;
     final primaryModLabel = PlatformUtils.isApple ? '⌘' : 'Ctrl+';
 
     Future<void> handleCreateWorkspace() async {
-      final created = await showWorkspaceEditorDialog(context: context, ref: ref);
+      final created = await showWorkspaceEditorDialog(
+        context: context,
+        ref: ref,
+      );
       if (created != null) {
+        expandedWorkspaces.value = {...expandedWorkspaces.value, created.id};
         onSelectWorkspace(created.id);
       }
+    }
+
+    void toggleWorkspaceExpanded(String id) {
+      final next = Set<String>.from(expandedWorkspaces.value);
+      if (next.contains(id)) {
+        next.remove(id);
+      } else {
+        next.add(id);
+      }
+      expandedWorkspaces.value = next;
     }
 
     return Container(
       color: tokens.sidebarBackground,
       child: Column(
         children: [
-          // 桌面端顶部标题拖拽条（macOS 左侧预留红绿灯，右侧放折叠与新建图标）
+          // 桌面端顶部标题拖拽条
           if (isDesktopPane)
             SizedBox(
               height: AppBreakpoints.desktopTitleBarHeight,
@@ -96,7 +151,9 @@ class ConversationSidebar extends HookConsumerWidget {
                     ),
                   Padding(
                     padding: EdgeInsets.only(
-                      left: isMacDesktop ? AppBreakpoints.macTrafficLightInset : 10,
+                      left: isMacDesktop
+                          ? AppBreakpoints.macTrafficLightInset
+                          : 10,
                       right: 8,
                     ),
                     child: Row(
@@ -125,7 +182,7 @@ class ConversationSidebar extends HookConsumerWidget {
           else
             const SizedBox(height: 8),
 
-          // 顶部主操作：新建对话（扁平桌面行）+ 搜索栏
+          // 顶部主操作：新建对话 + 搜索栏
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
             child: _SidebarActionRow(
@@ -157,23 +214,28 @@ class ConversationSidebar extends HookConsumerWidget {
             ),
           ),
 
-          // 主滚区：工作区 + 会话历史
+          // 主滚区：多级可展开工作区树 + 未归属会话历史
           Expanded(
             child: conversationsAsync.when(
               data: (conversations) {
                 final isSearching = searchQuery.trim().isNotEmpty;
-                // 计算各工作区下会话数
-                final workspaceCounts = <String, int>{};
+                final workspaceIds = {for (final ws in workspaces) ws.id};
+                final workspaceChatsMap = <String, List<ConversationEntity>>{};
+                final ungroupedConversations = <ConversationEntity>[];
+
                 for (final conv in conversations) {
                   final fid = conv.folderName;
-                  if (fid != null && fid.isNotEmpty) {
-                    workspaceCounts[fid] = (workspaceCounts[fid] ?? 0) + 1;
+                  if (fid != null && workspaceIds.contains(fid)) {
+                    workspaceChatsMap.putIfAbsent(fid, () => []).add(conv);
+                  } else {
+                    ungroupedConversations.add(conv);
                   }
                 }
 
-                // 过滤出不在搜索态时的全局会话与时间分组
-                final pinned = conversations.where((c) => c.isPinned).toList();
-                final unpinned = conversations
+                final pinned = ungroupedConversations
+                    .where((c) => c.isPinned)
+                    .toList();
+                final unpinned = ungroupedConversations
                     .where((c) => !c.isPinned)
                     .toList();
                 final timeGroups = _groupByTime(context, unpinned);
@@ -187,7 +249,7 @@ class ConversationSidebar extends HookConsumerWidget {
                       vertical: 2,
                     ),
                     children: [
-                      // 工作区板块（非搜索时展示）
+                      // 多级工作区树板块（非搜索时展示）
                       if (!isSearching) ...[
                         _WorkspacesHeader(
                           label: l10n.workspacesTitle,
@@ -202,16 +264,71 @@ class ConversationSidebar extends HookConsumerWidget {
                             onTap: handleCreateWorkspace,
                           )
                         else
-                          for (final ws in workspaces)
+                          for (final ws in workspaces) ...[
                             _WorkspaceTile(
                               workspace: ws,
-                              chatCount: workspaceCounts[ws.id] ?? 0,
+                              chatCount: workspaceChatsMap[ws.id]?.length ?? 0,
+                              isExpanded: expandedWorkspaces.value.contains(
+                                ws.id,
+                              ),
                               isSelected:
                                   activeWorkspaceId == ws.id &&
                                   activeId == null,
                               isDesktopPane: isDesktopPane,
-                              onTap: () => onSelectWorkspace(ws.id),
+                              onToggleExpand: () =>
+                                  toggleWorkspaceExpanded(ws.id),
+                              onTap: () {
+                                if (!expandedWorkspaces.value.contains(ws.id)) {
+                                  expandedWorkspaces.value = {
+                                    ...expandedWorkspaces.value,
+                                    ws.id,
+                                  };
+                                }
+                                onSelectWorkspace(ws.id);
+                              },
+                              onNewChatInWorkspace: () {
+                                expandedWorkspaces.value = {
+                                  ...expandedWorkspaces.value,
+                                  ws.id,
+                                };
+                                onSelectWorkspace(ws.id);
+                              },
                             ),
+                            if (expandedWorkspaces.value.contains(ws.id) &&
+                                (workspaceChatsMap[ws.id]?.isNotEmpty ?? false))
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 14,
+                                  bottom: 4,
+                                ),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      left: BorderSide(
+                                        color: tokens.borderSubtle,
+                                        width: 1,
+                                      ),
+                                    ),
+                                  ),
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (final item
+                                          in workspaceChatsMap[ws.id]!)
+                                        _ConversationTile(
+                                          conversation: item,
+                                          workspaces: workspaces,
+                                          isSelected: item.id == activeId,
+                                          isDesktopPane: isDesktopPane,
+                                          onTap: () =>
+                                              onSelectConversation(item.id),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         const SizedBox(height: 10),
                       ],
 
@@ -274,7 +391,7 @@ class ConversationSidebar extends HookConsumerWidget {
             ),
           ),
 
-          // 底部设置入口（桌面端展示快捷键提示而非移动端右箭头）
+          // 底部设置入口
           Container(height: 0.6, color: tokens.borderSubtle),
           Padding(
             padding: const EdgeInsets.all(8),
@@ -329,7 +446,7 @@ class ConversationSidebar extends HookConsumerWidget {
   }
 }
 
-/// 弹出新建/编辑工作区弹窗
+/// 弹出新建/编辑工作区弹窗（桌面端支持直接选择本地文件夹作为工作区目录）
 Future<ChatWorkspace?> showWorkspaceEditorDialog({
   required BuildContext context,
   required WidgetRef ref,
@@ -356,6 +473,34 @@ class _WorkspaceEditorDialog extends HookConsumerWidget {
     final instrCtrl = useTextEditingController(
       text: existing?.instructions ?? '',
     );
+    final selectedDirs = useState<List<String>>(
+      existing?.directoryPaths ?? const [],
+    );
+
+    Future<void> handleAddDirectory() async {
+      final pickedUri = await FilePicker.pickDirectory(
+        dialogTitle: l10n.workspaceFolderLabel,
+        initialDirectory: selectedDirs.value.isNotEmpty
+            ? selectedDirs.value.last
+            : null,
+      );
+      if (pickedUri == null) return;
+      final picked = pickedUri.scheme == 'file'
+          ? pickedUri.toFilePath()
+          : pickedUri.path;
+      if (picked.trim().isEmpty) return;
+      // 分组/工作区名称始终由用户自行输入，添加文件夹不覆盖名称
+      selectedDirs.value = ChatWorkspace.normalizeDirectories([
+        ...selectedDirs.value,
+        picked.trim(),
+      ]);
+    }
+
+    void handleRemoveDirectory(String dir) {
+      selectedDirs.value = selectedDirs.value
+          .where((item) => item != dir)
+          .toList();
+    }
 
     Future<void> handleSave() async {
       final name = nameCtrl.text.trim();
@@ -365,12 +510,14 @@ class _WorkspaceEditorDialog extends HookConsumerWidget {
       if (isEditing) {
         result = existing!.copyWith(
           name: name,
+          directoryPaths: selectedDirs.value,
           instructions: instrCtrl.text.trim(),
         );
         await notifier.update(result);
       } else {
         result = await notifier.create(
           name: name,
+          directoryPaths: selectedDirs.value,
           instructions: instrCtrl.text.trim(),
         );
       }
@@ -380,7 +527,7 @@ class _WorkspaceEditorDialog extends HookConsumerWidget {
     }
 
     return DesktopDialogShell(
-      maxWidth: 440,
+      maxWidth: 480,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -395,6 +542,8 @@ class _WorkspaceEditorDialog extends HookConsumerWidget {
             ),
           ),
           const SizedBox(height: 14),
+
+          // 分组 / 工作区名称（始终由用户自主输入）
           Text(
             l10n.workspaceNameLabel,
             style: TextStyle(
@@ -413,6 +562,164 @@ class _WorkspaceEditorDialog extends HookConsumerWidget {
             onSubmitted: (_) => handleSave(),
           ),
           const SizedBox(height: 12),
+
+          // 桌面端：可关联多个本地文件夹
+          if (PlatformUtils.isDesktop) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.workspaceFolderLabel,
+                    style: TextStyle(
+                      color: tokens.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(26, 26),
+                  color: tokens.surfaceSecondary,
+                  borderRadius: BorderRadius.circular(6),
+                  onPressed: handleAddDirectory,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        CupertinoIcons.folder_badge_plus,
+                        size: 13.5,
+                        color: tokens.accent,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        l10n.addFolder,
+                        style: TextStyle(
+                          color: tokens.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 168),
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSecondary,
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                border: Border.all(color: tokens.borderSubtle, width: 0.8),
+              ),
+              child: selectedDirs.value.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        l10n.workspaceFolderHint,
+                        style: TextStyle(
+                          color: tokens.textTertiary,
+                          fontSize: 12.5,
+                          decoration: TextDecoration.none,
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < selectedDirs.value.length; i++)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                bottom: i == selectedDirs.value.length - 1
+                                    ? 0
+                                    : 4,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+                                decoration: BoxDecoration(
+                                  color: tokens.surface,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: tokens.borderSubtle,
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.folder_fill,
+                                      size: 14.5,
+                                      color: tokens.accent,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            ChatWorkspace.folderDisplayName(
+                                              selectedDirs.value[i],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: tokens.textPrimary,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              decoration: TextDecoration.none,
+                                            ),
+                                          ),
+                                          Text(
+                                            ChatWorkspace.formatDisplayDirectory(
+                                              selectedDirs.value[i],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: tokens.textTertiary,
+                                              fontSize: 11,
+                                              fontFamily: 'monospace',
+                                              decoration: TextDecoration.none,
+                                              fontWeight: FontWeight.w400,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    DesktopIconButton(
+                                      icon: CupertinoIcons.xmark,
+                                      size: 24,
+                                      iconSize: 12,
+                                      semanticLabel: l10n.clearFolder,
+                                      onTap: () => handleRemoveDirectory(
+                                        selectedDirs.value[i],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
           Text(
             l10n.workspaceInstructionsLabel,
             style: TextStyle(
@@ -491,6 +798,7 @@ class _WorkspacesHeader extends StatelessWidget {
             icon: CupertinoIcons.plus,
             size: 24,
             iconSize: 13.5,
+            semanticLabel: context.l10n.newWorkspace,
             onTap: onAdd,
           ),
         ],
@@ -503,16 +811,22 @@ class _WorkspaceTile extends HookConsumerWidget {
   const _WorkspaceTile({
     required this.workspace,
     required this.chatCount,
+    required this.isExpanded,
     required this.isSelected,
     required this.isDesktopPane,
+    required this.onToggleExpand,
     required this.onTap,
+    required this.onNewChatInWorkspace,
   });
 
   final ChatWorkspace workspace;
   final int chatCount;
+  final bool isExpanded;
   final bool isSelected;
   final bool isDesktopPane;
+  final VoidCallback onToggleExpand;
   final VoidCallback onTap;
+  final VoidCallback onNewChatInWorkspace;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -529,9 +843,40 @@ class _WorkspaceTile extends HookConsumerWidget {
           anchorKey: anchorKey,
           items: [
             DesktopMenuItem(
+              value: 'new_chat',
+              label: l10n.workspaceNewChat,
+              icon: CupertinoIcons.square_pencil,
+            ),
+            if (workspace.hasDirectory && PlatformUtils.isDesktop)
+              if (workspace.directoryPaths.length == 1)
+                DesktopMenuItem(
+                  value: 'reveal:0',
+                  label: l10n.revealInFileManager,
+                  icon: CupertinoIcons.folder_open,
+                )
+              else
+                DesktopMenuItem(
+                  label: l10n.revealInFileManager,
+                  icon: CupertinoIcons.folder_open,
+                  children: [
+                    for (var i = 0; i < workspace.directoryPaths.length; i++)
+                      DesktopMenuItem(
+                        value: 'reveal:$i',
+                        label: ChatWorkspace.folderDisplayName(
+                          workspace.directoryPaths[i],
+                        ),
+                        subtitle: ChatWorkspace.formatDisplayDirectory(
+                          workspace.directoryPaths[i],
+                        ),
+                        icon: CupertinoIcons.folder,
+                      ),
+                  ],
+                ),
+            DesktopMenuItem(
               value: 'edit',
               label: l10n.editWorkspace,
               icon: CupertinoIcons.pencil,
+              dividerBefore: true,
             ),
             DesktopMenuItem(
               value: 'delete',
@@ -543,7 +888,14 @@ class _WorkspaceTile extends HookConsumerWidget {
           ],
         );
         if (!context.mounted || action == null) return;
-        if (action == 'edit') {
+        if (action == 'new_chat') {
+          onNewChatInWorkspace();
+        } else if (action.startsWith('reveal:')) {
+          final idx = int.tryParse(action.substring(7));
+          if (idx != null && idx >= 0 && idx < workspace.directoryPaths.length) {
+            await revealFolderInFileManager(workspace.directoryPaths[idx]);
+          }
+        } else if (action == 'edit') {
           await showWorkspaceEditorDialog(
             context: context,
             ref: ref,
@@ -588,70 +940,105 @@ class _WorkspaceTile extends HookConsumerWidget {
       );
     }
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => hovered.value = true,
-      onExit: (_) => hovered.value = false,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onLongPress: PlatformUtils.isMobile
-            ? () {
-                HapticFeedback.mediumImpact();
-                openMenu();
-              }
-            : null,
-        onSecondaryTapDown: (details) =>
-            openMenu(position: details.globalPosition),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          constraints: BoxConstraints(minHeight: isDesktopPane ? 34 : 42),
-          margin: const EdgeInsets.symmetric(vertical: 1),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? tokens.surfaceSelected
-                : hovered.value
-                ? tokens.surfaceHover
-                : CupertinoColors.transparent,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                isSelected ? CupertinoIcons.folder_fill : CupertinoIcons.folder,
-                size: 14.5,
-                color: isSelected ? tokens.accent : tokens.textSecondary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  workspace.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: isSelected
-                        ? tokens.textPrimary
-                        : tokens.textSecondary,
-                    fontSize: isDesktopPane ? 13 : 14,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+    return DesktopTooltip(
+      message: workspace.hasDirectory
+          ? workspace.displayDirectories.join(' · ')
+          : null,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => hovered.value = true,
+        onExit: (_) => hovered.value = false,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          onLongPress: PlatformUtils.isMobile
+              ? () {
+                  HapticFeedback.mediumImpact();
+                  openMenu();
+                }
+              : null,
+          onSecondaryTapDown: (details) =>
+              openMenu(position: details.globalPosition),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            constraints: BoxConstraints(minHeight: isDesktopPane ? 34 : 42),
+            margin: const EdgeInsets.symmetric(vertical: 1),
+            padding: const EdgeInsets.fromLTRB(4, 5, 8, 5),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? tokens.surfaceSelected
+                  : hovered.value
+                  ? tokens.surfaceHover
+                  : CupertinoColors.transparent,
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            ),
+            child: Row(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onToggleExpand,
+                  child: SizedBox(
+                    width: 20,
+                    height: 22,
+                    child: Icon(
+                      isExpanded
+                          ? CupertinoIcons.chevron_down
+                          : CupertinoIcons.chevron_right,
+                      size: 11,
+                      color: chatCount > 0
+                          ? tokens.textTertiary
+                          : tokens.textTertiary.withValues(alpha: 0.4),
+                    ),
                   ),
                 ),
-              ),
-              if (isDesktopPane && hovered.value)
-                DesktopIconButton(
-                  key: moreBtnKey,
-                  icon: CupertinoIcons.ellipsis,
-                  size: 22,
-                  iconSize: 13.5,
-                  onTap: () => openMenu(anchorKey: moreBtnKey),
-                )
-              else if (chatCount > 0)
-                Text(
-                  '$chatCount',
-                  style: TextStyle(color: tokens.textTertiary, fontSize: 11.5),
+                Icon(
+                  isSelected || workspace.hasDirectory
+                      ? CupertinoIcons.folder_fill
+                      : CupertinoIcons.folder,
+                  size: 14.5,
+                  color: isSelected || workspace.hasDirectory
+                      ? tokens.accent
+                      : tokens.textSecondary,
                 ),
-            ],
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    workspace.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isSelected
+                          ? tokens.textPrimary
+                          : tokens.textSecondary,
+                      fontSize: isDesktopPane ? 13 : 14,
+                      fontWeight: isSelected
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (isDesktopPane && hovered.value) ...[
+                  DesktopIconButton(
+                    icon: CupertinoIcons.plus,
+                    size: 20,
+                    iconSize: 12.5,
+                    semanticLabel: l10n.workspaceNewChat,
+                    onTap: onNewChatInWorkspace,
+                  ),
+                  DesktopIconButton(
+                    key: moreBtnKey,
+                    icon: CupertinoIcons.ellipsis,
+                    size: 20,
+                    iconSize: 13,
+                    onTap: () => openMenu(anchorKey: moreBtnKey),
+                  ),
+                ] else if (chatCount > 0)
+                  Text(
+                    '$chatCount',
+                    style: TextStyle(color: tokens.textTertiary, fontSize: 11.5),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -729,7 +1116,7 @@ class _EmptyConversationHint extends StatelessWidget {
   }
 }
 
-/// 单条会话列表项（桌面端悬浮 `...` 与右键原生悬浮菜单 + 移动端长按 ActionSheet）
+/// 单条会话列表项（桌面端悬浮 `...` 与右键原生多级级联菜单 + 移动端长按 ActionSheet）
 class _ConversationTile extends HookConsumerWidget {
   const _ConversationTile({
     required this.conversation,
@@ -830,7 +1217,7 @@ class _ConversationTile extends HookConsumerWidget {
     );
   }
 
-  /// 桌面端锚点悬浮菜单
+  /// 桌面端锚点多级级联悬浮菜单（「移至工作区 >」子菜单）
   Future<void> _showDesktopMenu(
     BuildContext context,
     WidgetRef ref, {
@@ -838,6 +1225,26 @@ class _ConversationTile extends HookConsumerWidget {
     GlobalKey? anchorKey,
   }) async {
     final l10n = context.l10n;
+    final workspaceSubItems = <DesktopMenuItem<String>>[
+      for (final ws in workspaces)
+        DesktopMenuItem<String>(
+          value: 'ws:${ws.id}',
+          label: ws.name,
+          icon: ws.hasDirectory
+              ? CupertinoIcons.folder_fill
+              : CupertinoIcons.folder,
+          isSelected: conversation.folderName == ws.id,
+        ),
+      if (conversation.folderName != null &&
+          conversation.folderName!.isNotEmpty)
+        DesktopMenuItem<String>(
+          value: 'ws:clear',
+          label: l10n.removeFromWorkspace,
+          icon: CupertinoIcons.folder_badge_minus,
+          dividerBefore: true,
+        ),
+    ];
+
     final items = <DesktopMenuItem<String>>[
       DesktopMenuItem(
         value: 'pin',
@@ -851,23 +1258,13 @@ class _ConversationTile extends HookConsumerWidget {
         label: l10n.rename,
         icon: CupertinoIcons.pencil,
       ),
-      if (workspaces.isNotEmpty) ...[
-        for (var i = 0; i < workspaces.length; i++)
-          DesktopMenuItem(
-            value: 'ws:${workspaces[i].id}',
-            label: workspaces[i].name,
-            icon: CupertinoIcons.folder,
-            isSelected: conversation.folderName == workspaces[i].id,
-            dividerBefore: i == 0,
-          ),
-        if (conversation.folderName != null &&
-            conversation.folderName!.isNotEmpty)
-          DesktopMenuItem(
-            value: 'ws:clear',
-            label: l10n.removeFromWorkspace,
-            icon: CupertinoIcons.folder_badge_minus,
-          ),
-      ],
+      if (workspaces.isNotEmpty)
+        DesktopMenuItem<String>(
+          label: l10n.moveToWorkspace,
+          icon: CupertinoIcons.folder,
+          dividerBefore: true,
+          children: workspaceSubItems,
+        ),
       DesktopMenuItem(
         value: 'delete',
         label: l10n.delete,

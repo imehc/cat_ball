@@ -88,6 +88,17 @@ class OpenAiResponsesAdapter extends LlmProtocolAdapter {
       if (parts.isNotEmpty) {
         inputItems.add({'role': msg.role, 'content': parts});
       }
+
+      if (msg.role == 'assistant' && msg.toolCalls.isNotEmpty) {
+        for (final tc in msg.toolCalls) {
+          inputItems.add({
+            'type': 'function_call',
+            'call_id': tc.id,
+            'name': tc.name,
+            'arguments': tc.argumentsJson.isEmpty ? '{}' : tc.argumentsJson,
+          });
+        }
+      }
     }
 
     final tools = <Map<String, dynamic>>[

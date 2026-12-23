@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -32,27 +33,150 @@ class VoiceTranscriptionService {
   final Ref _ref;
   final AudioRecorder _recorder = AudioRecorder();
 
-  /// 开始录音（自动检查麦克风权限并将临时音频写入应用缓存目录）
+  StreamSubscription<Amplitude>? _amplitudeSub;
+  DateTime? _recordingStartedAt;
+  int _validMeterCount = 0;
+  int _voicedFrameCount = 0;
+  double _peakDb = -160.0;
+
+  /// 常见 Whisper 静音幻觉输出黑名单片段（静音或底噪误识别时过滤）
+  static final List<RegExp> _hallucinationPatterns = [
+    RegExp(r'字幕由.*提供', caseSensitive: false),
+    RegExp(r'请不吝点赞.*订阅.*转发', caseSensitive: false),
+    RegExp(r'明镜与点点', caseSensitive: false),
+    RegExp(r'感谢收看|谢谢观看|谢谢大家观看', caseSensitive: false),
+    RegExp(r'subtitles\s+by\s+the\s+amara\.org', caseSensitive: false),
+    RegExp(r'^thanks?\s+for\s+watching[.!\s]*$', caseSensitive: false),
+    RegExp(r'^you[.!\s]*$', caseSensitive: false),
+  ];
+
+  /// 过滤静音触发的 Whisper 幻觉文本与高频重复循环句
+  static String filterWhisperHallucination(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    for (final pattern in _hallucinationPatterns) {
+      if (pattern.hasMatch(trimmed)) {
+        return '';
+      }
+    }
+    // 识别同一短语连续重复 5 次以上的典型 Whisper 死循环输出
+    final segments = trimmed
+        .split(RegExp(r'[\n，,。\.！!？?\s]+'))
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    if (segments.length >= 6) {
+      final freq = <String, int>{};
+      for (final seg in segments) {
+        freq[seg] = (freq[seg] ?? 0) + 1;
+      }
+      final maxCount = freq.values.fold<int>(0, (a, b) => a > b ? a : b);
+      if (maxCount >= 5 && maxCount / segments.length >= 0.65) {
+        return '';
+      }
+    }
+    return trimmed;
+  }
+
+  void _startAmplitudeMonitor() {
+    _amplitudeSub?.cancel();
+    _recordingStartedAt = DateTime.now();
+    _validMeterCount = 0;
+    _voicedFrameCount = 0;
+    _peakDb = -160.0;
+
+    _amplitudeSub = _recorder
+        .onAmplitudeChanged(const Duration(milliseconds: 100))
+        .listen(
+          (amp) {
+            // 不支持音量采样的平台会恒返回 0.0；真实麦克风采样值为负 dBFS
+            if (amp.current < 0) {
+              _validMeterCount++;
+              if (amp.current > _peakDb) {
+                _peakDb = amp.current;
+              }
+              if (amp.current > -40.0) {
+                _voicedFrameCount++;
+              }
+            }
+          },
+          onError: (_) {},
+        );
+  }
+
+  /// 开始录音（自动检查麦克风权限，使用 16kHz 单声道低码率 AAC 加快上传与识别；macOS 异常时回退至 16kHz WAV）
   Future<bool> startRecording() async {
     final hasPerm = await _recorder.hasPermission();
     if (!hasPerm) return false;
 
     final tempDir = await getTemporaryDirectory();
-    final path = p.join(
-      tempDir.path,
-      'gomao_voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
-    );
-    await _recorder.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc),
-      path: path,
-    );
-    return true;
+    if (!await tempDir.exists()) {
+      await tempDir.create(recursive: true);
+    }
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final m4aPath = p.join(tempDir.path, 'gomao_voice_$ts.m4a');
+    try {
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          sampleRate: 16000,
+          bitRate: 32000,
+          numChannels: 1,
+        ),
+        path: m4aPath,
+      );
+      _startAmplitudeMonitor();
+      return true;
+    } catch (_) {
+      final wavPath = p.join(tempDir.path, 'gomao_voice_$ts.wav');
+      try {
+        await _recorder.start(
+          const RecordConfig(
+            encoder: AudioEncoder.wav,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+          path: wavPath,
+        );
+        _startAmplitudeMonitor();
+        return true;
+      } catch (err) {
+        throw LlmException(
+          kind: LlmErrorKind.unsupported,
+          message: '无法启动麦克风录音：$err',
+        );
+      }
+    }
   }
 
-  /// 停止录音并返回音频文件路径；未在录音时返回 `null`
+  /// 停止录音并返回音频文件路径；若录音过短或全程静音未说话，则直接删除临时文件并返回 `null`（0ms 跳过无意义的云端识别）
   Future<String?> stopRecording() async {
+    await _amplitudeSub?.cancel();
+    _amplitudeSub = null;
+
     if (!await _recorder.isRecording()) return null;
-    return _recorder.stop();
+    final path = await _recorder.stop();
+    final elapsedMs = _recordingStartedAt != null
+        ? DateTime.now().difference(_recordingStartedAt!).inMilliseconds
+        : 0;
+    _recordingStartedAt = null;
+
+    if (path == null || path.isEmpty) return null;
+
+    final file = File(path);
+    final exists = await file.exists();
+    final sizeBytes = exists ? await file.length() : 0;
+
+    final tooShort = elapsedMs < 350 || sizeBytes < 1024;
+    final detectedSilence =
+        _validMeterCount >= 3 && (_voicedFrameCount < 2 || _peakDb < -40.0);
+
+    if (tooShort || detectedSilence) {
+      try {
+        if (exists) await file.delete();
+      } catch (_) {}
+      return null;
+    }
+    return path;
   }
 
   /// 将录音文件发送到兼容 `/audio/transcriptions` 的服务商转为文本
@@ -83,6 +207,7 @@ class VoiceTranscriptionService {
     try {
       final formData = FormData.fromMap({
         'model': model,
+        'temperature': '0',
         'file': await MultipartFile.fromFile(
           audioPath,
           filename: p.basename(audioPath),
@@ -96,13 +221,17 @@ class VoiceTranscriptionService {
       final response = await dio.post<dynamic>(
         '${config.normalizedBaseUrl}/audio/transcriptions',
         data: formData,
-        options: Options(headers: headers),
+        options: Options(
+          headers: headers,
+          sendTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
       );
       final data = response.data;
       if (data is Map && data['text'] is String) {
-        return (data['text'] as String).trim();
+        return filterWhisperHallucination(data['text'] as String);
       }
-      if (data is String) return data.trim();
+      if (data is String) return filterWhisperHallucination(data);
       return '';
     } on DioException catch (error) {
       throw LlmException.fromDio(error);
@@ -116,7 +245,11 @@ class VoiceTranscriptionService {
   }
 
   /// 释放底层录音机资源
-  Future<void> dispose() => _recorder.dispose();
+  Future<void> dispose() async {
+    await _amplitudeSub?.cancel();
+    _amplitudeSub = null;
+    await _recorder.dispose();
+  }
 }
 
 /// 会话导出服务（支持结构化 Markdown，包含可选思考折叠块与附件引用）

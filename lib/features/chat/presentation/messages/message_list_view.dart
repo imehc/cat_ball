@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -903,8 +906,6 @@ class _AssistantMessageTile extends HookConsumerWidget {
     final autoCollapse = ref.watch(appSettingsProvider).autoCollapseThinking;
     final blocks = decodeMessageBlocks(message.blocksJson);
 
-    final thinkingBlocks = blocks.whereType<ThinkingBlock>().toList();
-    final toolCalls = blocks.whereType<ToolCallBlock>().toList();
     final toolResults = {
       for (final tr in blocks.whereType<ToolResultBlock>()) tr.callId: tr,
     };
@@ -1005,18 +1006,13 @@ class _AssistantMessageTile extends HookConsumerWidget {
           ),
           const SizedBox(height: 8),
 
-          for (final tb in thinkingBlocks)
-            ThinkingCard(
-              thinkingText: tb.text,
-              isThinkingActive: false,
-              autoCollapse: autoCollapse,
-              durationMs: tb.durationMs ?? message.thinkingDurationMs,
-            ),
-
-          for (final tc in toolCalls)
-            _ToolCallCard(call: tc, result: toolResults[tc.callId]),
-
-          if (textContent.isNotEmpty) GomaoMarkdownBody(data: textContent),
+          ..._buildChronologicalBlockWidgets(
+            blocks: blocks,
+            toolResults: toolResults,
+            toolStartedAt: const {},
+            autoCollapseThinking: autoCollapse,
+            fallbackThinkingDurationMs: message.thinkingDurationMs,
+          ),
 
           if (citations.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -1162,38 +1158,51 @@ class _StreamingAssistantTile extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 8),
-        if (streaming.thinkingText.isNotEmpty)
-          ThinkingCard(
-            thinkingText: streaming.thinkingText,
-            isThinkingActive: streaming.isThinkingActive,
-            autoCollapse: autoCollapse,
-            durationMs: streaming.thinkingDurationMs,
-            thinkingStartedAt: streaming.thinkingStartedAt,
-          ),
-        for (final tc in streaming.toolCalls)
-          _ToolCallCard(
-            call: tc,
-            result: streaming.toolResults
-                .where((r) => r.callId == tc.callId)
-                .firstOrNull,
-          ),
-        if (streaming.contentText.isNotEmpty)
-          GomaoMarkdownBody(data: streaming.contentText)
-        else if (streaming.thinkingText.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CupertinoActivityIndicator(radius: 7),
-                const SizedBox(width: 8),
-                Text(
-                  '...',
-                  style: TextStyle(color: tokens.textTertiary, fontSize: 14),
-                ),
-              ],
+        ...() {
+          final liveBlocks = streaming.orderedBlocks.isNotEmpty
+              ? streaming.orderedBlocks
+              : <MessageBlock>[
+                  if (streaming.thinkingText.isNotEmpty)
+                    ThinkingBlock(
+                      text: streaming.thinkingText,
+                      durationMs: streaming.thinkingDurationMs,
+                      signature: streaming.thinkingSignature,
+                    ),
+                  ...streaming.toolCalls,
+                  if (streaming.contentText.isNotEmpty)
+                    TextBlock(text: streaming.contentText),
+                ];
+          final toolResultsMap = {
+            for (final tr in streaming.toolResults) tr.callId: tr,
+          };
+          final rendered = _buildChronologicalBlockWidgets(
+            blocks: liveBlocks,
+            toolResults: toolResultsMap,
+            toolStartedAt: streaming.toolCallStartedAt,
+            autoCollapseThinking: autoCollapse,
+            fallbackThinkingDurationMs: streaming.thinkingDurationMs,
+            isStreaming: true,
+            isLastThinkingActive: streaming.isThinkingActive,
+            activeThinkingStartedAt: streaming.thinkingStartedAt,
+          );
+          if (rendered.isNotEmpty) return rendered;
+          return <Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CupertinoActivityIndicator(radius: 7),
+                  const SizedBox(width: 8),
+                  Text(
+                    '...',
+                    style: TextStyle(color: tokens.textTertiary, fontSize: 14),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ];
+        }(),
         if (streaming.citations.isNotEmpty) ...[
           const SizedBox(height: 10),
           Wrap(
@@ -1209,33 +1218,398 @@ class _StreamingAssistantTile extends ConsumerWidget {
   }
 }
 
-/// 工具调用（Function Calling / MCP）入参与返回结果可折叠卡片
-class _ToolCallCard extends HookWidget {
-  const _ToolCallCard({required this.call, this.result});
+/// 按时间先后将消息块列表组装为可视化控件序列（保证思考、正文与工具调用严格按发生顺序交错呈现）
+List<Widget> _buildChronologicalBlockWidgets({
+  required List<MessageBlock> blocks,
+  required Map<String, ToolResultBlock> toolResults,
+  required Map<String, DateTime> toolStartedAt,
+  required bool autoCollapseThinking,
+  int? fallbackThinkingDurationMs,
+  bool isStreaming = false,
+  bool isLastThinkingActive = false,
+  DateTime? activeThinkingStartedAt,
+}) {
+  final widgets = <Widget>[];
+  final lastThinkingIdx = blocks.lastIndexWhere((b) => b is ThinkingBlock);
 
-  final ToolCallBlock call;
-  final ToolResultBlock? result;
+  var i = 0;
+  while (i < blocks.length) {
+    final block = blocks[i];
+    switch (block) {
+      case ThinkingBlock():
+        final isActive =
+            isStreaming && isLastThinkingActive && i == lastThinkingIdx;
+        widgets.add(
+          ThinkingCard(
+            thinkingText: block.text,
+            isThinkingActive: isActive,
+            autoCollapse: autoCollapseThinking,
+            durationMs: block.durationMs ?? fallbackThinkingDurationMs,
+            thinkingStartedAt: isActive ? activeThinkingStartedAt : null,
+          ),
+        );
+        i++;
+
+      case TextBlock(:final text):
+        if (text.isNotEmpty) {
+          final hasMoreVisible = blocks.skip(i + 1).any(
+            (b) =>
+                b is ToolCallBlock ||
+                b is ThinkingBlock ||
+                (b is TextBlock && b.text.isNotEmpty),
+          );
+          widgets.add(
+            Padding(
+              padding: EdgeInsets.only(bottom: hasMoreVisible ? 10 : 0),
+              child: GomaoMarkdownBody(data: text),
+            ),
+          );
+        }
+        i++;
+
+      case ToolCallBlock():
+        // 将同一阶段连续发生的工具调用归并为一个时间线执行组（忽略穿插其间的 ToolResultBlock）
+        final group = <ToolCallBlock>[];
+        while (i < blocks.length &&
+            (blocks[i] is ToolCallBlock || blocks[i] is ToolResultBlock)) {
+          if (blocks[i] is ToolCallBlock) {
+            group.add(blocks[i] as ToolCallBlock);
+          }
+          i++;
+        }
+        if (group.length == 1) {
+          final tc = group.first;
+          widgets.add(
+            _ToolCallCard(
+              key: ValueKey('tool_${tc.callId}'),
+              call: tc,
+              result: toolResults[tc.callId],
+              startedAt: toolStartedAt[tc.callId],
+            ),
+          );
+        } else if (group.length > 1) {
+          widgets.add(
+            _ToolExecutionGroupCard(
+              key: ValueKey('tool_group_${group.first.callId}'),
+              calls: group,
+              toolResults: toolResults,
+              toolStartedAt: toolStartedAt,
+              isStreaming: isStreaming,
+            ),
+          );
+        }
+
+      case ToolResultBlock() || AttachmentBlock() || CitationBlock() || ErrorBlock():
+        i++;
+    }
+  }
+  return widgets;
+}
+
+/// 将底层工具名和 JSON 参数解析为面向用户的 ChatGPT / WorkBuddy 风格可读动作描述
+class _ToolActionPresentation {
+  const _ToolActionPresentation({
+    required this.icon,
+    required this.runningLabel,
+    required this.doneLabel,
+    this.targetPreview,
+  });
+
+  final IconData icon;
+  final String runningLabel;
+  final String doneLabel;
+  final String? targetPreview;
+}
+
+_ToolActionPresentation _describeToolCall(
+  BuildContext context,
+  ToolCallBlock call,
+) {
+  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  Map<String, dynamic> args = const {};
+  try {
+    final decoded = jsonDecode(call.argumentsJson);
+    if (decoded is Map<String, dynamic>) args = decoded;
+  } catch (_) {}
+
+  String? pickString(List<String> keys) {
+    for (final k in keys) {
+      final v = args[k];
+      if (v is String && v.trim().isNotEmpty) {
+        return v.trim();
+      }
+    }
+    return null;
+  }
+
+  String? firstShortArg() {
+    for (final entry in args.entries) {
+      final v = entry.value;
+      if (v is String && v.trim().isNotEmpty) {
+        return TextUtils.truncate(v.trim(), 42);
+      }
+    }
+    return null;
+  }
+
+  String? hostOrUrl(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri != null && uri.host.isNotEmpty) {
+      return uri.host;
+    }
+    return TextUtils.truncate(raw, 42);
+  }
+
+  return switch (call.toolName) {
+    'workspace_list_files' => _ToolActionPresentation(
+      icon: CupertinoIcons.folder,
+      runningLabel: isZh ? '正在浏览目录' : 'Listing files',
+      doneLabel: isZh ? '浏览目录' : 'Listed files',
+      targetPreview: pickString(['relative_path', 'workspace_root']) ?? '.',
+    ),
+    'workspace_read_file' => _ToolActionPresentation(
+      icon: CupertinoIcons.doc_text,
+      runningLabel: isZh ? '正在读取文件' : 'Reading file',
+      doneLabel: isZh ? '读取文件' : 'Read file',
+      targetPreview: pickString(['relative_path']),
+    ),
+    'workspace_search_files' => _ToolActionPresentation(
+      icon: CupertinoIcons.search,
+      runningLabel: isZh ? '正在搜索代码' : 'Searching files',
+      doneLabel: isZh ? '搜索代码' : 'Searched files',
+      targetPreview: pickString(['query']),
+    ),
+    'workspace_write_file' => _ToolActionPresentation(
+      icon: CupertinoIcons.pencil_ellipsis_rectangle,
+      runningLabel: isZh ? '正在写入文件' : 'Writing file',
+      doneLabel: isZh ? '写入文件' : 'Wrote file',
+      targetPreview: pickString(['relative_path']),
+    ),
+    'web_search' => _ToolActionPresentation(
+      icon: CupertinoIcons.globe,
+      runningLabel: isZh ? '正在联网搜索' : 'Searching web',
+      doneLabel: isZh ? '联网搜索' : 'Searched web',
+      targetPreview: pickString(['query']),
+    ),
+    'fetch_webpage' => _ToolActionPresentation(
+      icon: CupertinoIcons.link,
+      runningLabel: isZh ? '正在读取网页' : 'Fetching webpage',
+      doneLabel: isZh ? '读取网页' : 'Fetched webpage',
+      targetPreview: hostOrUrl(pickString(['url'])),
+    ),
+    'use_skill' => _ToolActionPresentation(
+      icon: CupertinoIcons.sparkles,
+      runningLabel: isZh ? '正在加载技能' : 'Loading skill',
+      doneLabel: isZh ? '加载技能' : 'Loaded skill',
+      targetPreview: pickString(['name']),
+    ),
+    'list_skills' => _ToolActionPresentation(
+      icon: CupertinoIcons.sparkles,
+      runningLabel: isZh ? '正在查看技能列表' : 'Listing skills',
+      doneLabel: isZh ? '查看技能列表' : 'Listed skills',
+    ),
+    'create_skill' => _ToolActionPresentation(
+      icon: CupertinoIcons.sparkles,
+      runningLabel: isZh ? '正在创建技能' : 'Creating skill',
+      doneLabel: isZh ? '创建技能' : 'Created skill',
+      targetPreview: pickString(['name']),
+    ),
+    'delete_skill' => _ToolActionPresentation(
+      icon: CupertinoIcons.sparkles,
+      runningLabel: isZh ? '正在删除技能' : 'Deleting skill',
+      doneLabel: isZh ? '删除技能' : 'Deleted skill',
+      targetPreview: pickString(['name']),
+    ),
+    'search_skills_sh' => _ToolActionPresentation(
+      icon: CupertinoIcons.search,
+      runningLabel: isZh ? '正在搜索社区技能' : 'Searching skills.sh',
+      doneLabel: isZh ? '搜索社区技能' : 'Searched skills.sh',
+      targetPreview: pickString(['query']),
+    ),
+    'install_skill_sh' => _ToolActionPresentation(
+      icon: CupertinoIcons.cloud_download,
+      runningLabel: isZh ? '正在安装技能' : 'Installing skill',
+      doneLabel: isZh ? '安装技能' : 'Installed skill',
+      targetPreview: pickString(['skillId', 'source']),
+    ),
+    'list_mcp_servers' => _ToolActionPresentation(
+      icon: CupertinoIcons.link,
+      runningLabel: isZh ? '正在查看 MCP 服务' : 'Listing MCP servers',
+      doneLabel: isZh ? '查看 MCP 服务' : 'Listed MCP servers',
+    ),
+    'add_mcp_server' || 'connect_mcp_server' => _ToolActionPresentation(
+      icon: CupertinoIcons.link,
+      runningLabel: isZh ? '正在连接 MCP 服务' : 'Connecting MCP',
+      doneLabel: isZh ? '连接 MCP 服务' : 'Connected MCP',
+      targetPreview: pickString(['name', 'url']),
+    ),
+    _ => _ToolActionPresentation(
+      icon: CupertinoIcons.wrench_fill,
+      runningLabel: isZh ? '正在调用 ${call.toolName}' : 'Running ${call.toolName}',
+      doneLabel: call.toolName,
+      targetPreview: firstShortArg(),
+    ),
+  };
+}
+
+String _prettyJsonOrRaw(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  try {
+    final decoded = jsonDecode(trimmed);
+    return const JsonEncoder.withIndent('  ').convert(decoded);
+  } catch (_) {
+    return trimmed;
+  }
+}
+
+/// 实时/已完成耗时徽标（等宽数字防抖动）
+class _LiveDurationLabel extends HookWidget {
+  const _LiveDurationLabel({
+    required this.isRunning,
+    this.startedAt,
+    this.finalDurationMs,
+    this.baseElapsedMs = 0,
+  });
+
+  final bool isRunning;
+  final DateTime? startedAt;
+  final int? finalDurationMs;
+  final int baseElapsedMs;
 
   @override
   Widget build(BuildContext context) {
-    final expanded = useState(false);
     final tokens = context.tokens;
-    final l10n = context.l10n;
-    final isError = result?.isError ?? false;
+    final liveMs = useState<int>(
+      startedAt != null
+          ? DateTime.now().difference(startedAt!).inMilliseconds
+          : 0,
+    );
+
+    useEffect(() {
+      if (!isRunning || startedAt == null) return null;
+      liveMs.value = DateTime.now().difference(startedAt!).inMilliseconds;
+      final timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        liveMs.value = DateTime.now().difference(startedAt!).inMilliseconds;
+      });
+      return timer.cancel;
+    }, [isRunning, startedAt]);
+
+    int? displayMs;
+    if (isRunning) {
+      if (startedAt != null) {
+        displayMs = baseElapsedMs + liveMs.value;
+      } else if (baseElapsedMs > 0) {
+        displayMs = baseElapsedMs;
+      }
+    } else {
+      displayMs = finalDurationMs;
+    }
+
+    if (displayMs == null) return const SizedBox.shrink();
+
+    return Text(
+      TextUtils.formatDurationMs(displayMs < 0 ? 0 : displayMs),
+      style: TextStyle(
+        color: isRunning ? tokens.accent : tokens.textTertiary,
+        fontSize: 11.5,
+        fontWeight: isRunning ? FontWeight.w600 : FontWeight.w500,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+/// ChatGPT / WorkBuddy 风格多步骤工具执行时间线卡片
+class _ToolExecutionGroupCard extends HookWidget {
+  const _ToolExecutionGroupCard({
+    super.key,
+    required this.calls,
+    required this.toolResults,
+    required this.toolStartedAt,
+    required this.isStreaming,
+  });
+
+  final List<ToolCallBlock> calls;
+  final Map<String, ToolResultBlock> toolResults;
+  final Map<String, DateTime> toolStartedAt;
+  final bool isStreaming;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+
+    final completedCount = calls
+        .where((c) => toolResults.containsKey(c.callId))
+        .length;
+    final anyRunning = completedCount < calls.length;
+    final anyError = calls.any((c) => toolResults[c.callId]?.isError == true);
+
+    final expanded = useState(anyRunning);
+    final userToggled = useRef(false);
+
+    useEffect(() {
+      if (anyRunning && !userToggled.value && !expanded.value) {
+        expanded.value = true;
+      }
+      return null;
+    }, [anyRunning]);
+
+    // 汇总已完成工具耗时，并找出当前正在执行工具的起始时间用于实时跳动总耗时
+    var completedDurationMs = 0;
+    var hasAnyFinalDuration = false;
+    DateTime? activeRunningStart;
+    ToolCallBlock? activeRunningCall;
+
+    for (final c in calls) {
+      final res = toolResults[c.callId];
+      if (res != null) {
+        if (res.durationMs != null) {
+          completedDurationMs += res.durationMs!;
+          hasAnyFinalDuration = true;
+        }
+      } else if (activeRunningCall == null) {
+        activeRunningCall = c;
+        activeRunningStart = toolStartedAt[c.callId];
+      }
+    }
+
+    String headerTitle;
+    if (anyRunning && activeRunningCall != null) {
+      final activeDesc = _describeToolCall(context, activeRunningCall);
+      final target = activeDesc.targetPreview;
+      final suffix = target != null && target.isNotEmpty ? ' · $target' : '';
+      headerTitle = isZh
+          ? '${activeDesc.runningLabel} (${completedCount + 1}/${calls.length})$suffix'
+          : '${activeDesc.runningLabel} (${completedCount + 1}/${calls.length})$suffix';
+    } else if (anyError) {
+      headerTitle = isZh
+          ? '已执行 ${calls.length} 个步骤（含失败）'
+          : 'Ran ${calls.length} steps (with errors)';
+    } else {
+      headerTitle = isZh
+          ? '已完成 ${calls.length} 个工具步骤'
+          : 'Completed ${calls.length} steps';
+    }
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: tokens.surfaceSecondary.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        color: tokens.surfaceSecondary.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
         border: Border.all(
-          color: isError
-              ? tokens.danger.withValues(alpha: 0.4)
+          color: anyRunning
+              ? tokens.accent.withValues(alpha: 0.35)
+              : anyError
+              ? tokens.danger.withValues(alpha: 0.38)
               : tokens.borderSubtle,
-          width: 0.7,
+          width: 0.8,
         ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1243,28 +1617,31 @@ class _ToolCallCard extends HookWidget {
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => expanded.value = !expanded.value,
+              onTap: () {
+                userToggled.value = true;
+                expanded.value = !expanded.value;
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
+                  horizontal: 11,
+                  vertical: 8.5,
                 ),
                 child: Row(
                   children: [
-                    if (result == null)
-                      const CupertinoActivityIndicator(radius: 6)
+                    if (anyRunning)
+                      const CupertinoActivityIndicator(radius: 6.5)
                     else
                       Icon(
-                        isError
+                        anyError
                             ? CupertinoIcons.exclamationmark_circle_fill
-                            : CupertinoIcons.wrench_fill,
-                        size: 13.5,
-                        color: isError ? tokens.danger : tokens.accent,
+                            : CupertinoIcons.checkmark_circle_fill,
+                        size: 14.5,
+                        color: anyError ? tokens.danger : tokens.accent,
                       ),
-                    const SizedBox(width: 7),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        l10n.toolCallLabel(call.toolName),
+                        headerTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1274,6 +1651,16 @@ class _ToolCallCard extends HookWidget {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    _LiveDurationLabel(
+                      isRunning: anyRunning,
+                      startedAt: activeRunningStart,
+                      baseElapsedMs: completedDurationMs,
+                      finalDurationMs: hasAnyFinalDuration
+                          ? completedDurationMs
+                          : null,
+                    ),
+                    const SizedBox(width: 6),
                     Icon(
                       expanded.value
                           ? CupertinoIcons.chevron_up
@@ -1287,39 +1674,411 @@ class _ToolCallCard extends HookWidget {
             ),
           ),
           if (expanded.value)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: tokens.borderSubtle, width: 0.6),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    call.argumentsJson,
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 11.5,
-                      fontFamily: 'monospace',
+                  for (var idx = 0; idx < calls.length; idx++)
+                    _ToolStepTimelineRow(
+                      key: ValueKey('step_${calls[idx].callId}'),
+                      call: calls[idx],
+                      result: toolResults[calls[idx].callId],
+                      startedAt: toolStartedAt[calls[idx].callId],
+                      isLast: idx == calls.length - 1,
                     ),
-                  ),
-                  if (result != null && result!.content.isNotEmpty) ...[
-                    Container(
-                      height: 0.5,
-                      margin: const EdgeInsets.symmetric(vertical: 6),
-                      color: tokens.border,
-                    ),
-                    Text(
-                      TextUtils.truncate(result!.content, 800),
-                      style: TextStyle(
-                        color: isError ? tokens.danger : tokens.textSecondary,
-                        fontSize: 12,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+/// 时间线内的单个工具调用步骤行（带左侧竖轨、动作摘要、实时/最终耗时与可展开入参结果）
+class _ToolStepTimelineRow extends HookWidget {
+  const _ToolStepTimelineRow({
+    super.key,
+    required this.call,
+    this.result,
+    this.startedAt,
+    required this.isLast,
+  });
+
+  final ToolCallBlock call;
+  final ToolResultBlock? result;
+  final DateTime? startedAt;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = useState(false);
+    final hovered = useState(false);
+    final tokens = context.tokens;
+    final isRunning = result == null;
+    final isError = result?.isError ?? false;
+    final desc = _describeToolCall(context, call);
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 左侧状态圆点与时间线连接轨
+          SizedBox(
+            width: 18,
+            child: Column(
+              children: [
+                const SizedBox(height: 6),
+                if (isRunning && startedAt != null)
+                  const CupertinoActivityIndicator(radius: 5.5)
+                else if (isRunning)
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: tokens.textTertiary.withValues(alpha: 0.45),
+                      shape: BoxShape.circle,
+                    ),
+                  )
+                else
+                  Icon(
+                    isError
+                        ? CupertinoIcons.xmark_circle_fill
+                        : CupertinoIcons.checkmark_circle_fill,
+                    size: 12.5,
+                    color: isError ? tokens.danger : tokens.accent,
+                  ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 1.2,
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      color: tokens.border,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    onEnter: (_) => hovered.value = true,
+                    onExit: (_) => hovered.value = false,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => expanded.value = !expanded.value,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 4.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovered.value
+                              ? tokens.surfaceHover.withValues(alpha: 0.8)
+                              : CupertinoColors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              desc.icon,
+                              size: 12.5,
+                              color: isError
+                                  ? tokens.danger
+                                  : isRunning && startedAt != null
+                                  ? tokens.accent
+                                  : tokens.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              isRunning && startedAt != null
+                                  ? desc.runningLabel
+                                  : desc.doneLabel,
+                              style: TextStyle(
+                                color: tokens.textPrimary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            if (desc.targetPreview != null &&
+                                desc.targetPreview!.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  desc.targetPreview!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tokens.textTertiary,
+                                    fontSize: 11.5,
+                                    fontFamily: 'monospace',
+                                  ),
+                                ),
+                              ),
+                            ] else
+                              const Spacer(),
+                            const SizedBox(width: 6),
+                            _LiveDurationLabel(
+                              isRunning: isRunning,
+                              startedAt: startedAt,
+                              finalDurationMs: result?.durationMs,
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              expanded.value
+                                  ? CupertinoIcons.chevron_up
+                                  : CupertinoIcons.chevron_down,
+                              size: 10.5,
+                              color: tokens.textTertiary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (expanded.value)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(7, 4, 4, 4),
+                      child: _ToolCallDetailBox(call: call, result: result),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单个工具调用（Function Calling / MCP）ChatGPT / WorkBuddy 风格可折叠卡片（含实时与完成耗时）
+class _ToolCallCard extends HookWidget {
+  const _ToolCallCard({
+    super.key,
+    required this.call,
+    this.result,
+    this.startedAt,
+  });
+
+  final ToolCallBlock call;
+  final ToolResultBlock? result;
+  final DateTime? startedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = useState(false);
+    final tokens = context.tokens;
+    final isRunning = result == null;
+    final isError = result?.isError ?? false;
+    final desc = _describeToolCall(context, call);
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: tokens.surfaceSecondary.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(
+          color: isRunning
+              ? tokens.accent.withValues(alpha: 0.35)
+              : isError
+              ? tokens.danger.withValues(alpha: 0.4)
+              : tokens.borderSubtle,
+          width: 0.8,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => expanded.value = !expanded.value,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8.5,
+                ),
+                child: Row(
+                  children: [
+                    if (isRunning)
+                      const CupertinoActivityIndicator(radius: 6.5)
+                    else
+                      Icon(
+                        isError
+                            ? CupertinoIcons.exclamationmark_circle_fill
+                            : CupertinoIcons.checkmark_circle_fill,
+                        size: 14.5,
+                        color: isError ? tokens.danger : tokens.accent,
+                      ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      desc.icon,
+                      size: 13.5,
+                      color: isError ? tokens.danger : tokens.textSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      isRunning ? desc.runningLabel : desc.doneLabel,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (desc.targetPreview != null &&
+                        desc.targetPreview!.isNotEmpty) ...[
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surface.withValues(alpha: 0.75),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            desc.targetPreview!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.textSecondary,
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 8),
+                    _LiveDurationLabel(
+                      isRunning: isRunning,
+                      startedAt: startedAt,
+                      finalDurationMs: result?.durationMs,
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      expanded.value
+                          ? CupertinoIcons.chevron_up
+                          : CupertinoIcons.chevron_down,
+                      size: 12,
+                      color: tokens.textTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (expanded.value)
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: tokens.borderSubtle, width: 0.6),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(11, 8, 11, 10),
+              child: _ToolCallDetailBox(call: call, result: result),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 工具入参与执行结果的展开详情区
+class _ToolCallDetailBox extends StatelessWidget {
+  const _ToolCallDetailBox({required this.call, this.result});
+
+  final ToolCallBlock call;
+  final ToolResultBlock? result;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final isError = result?.isError ?? false;
+    final formattedArgs = _prettyJsonOrRaw(call.argumentsJson);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${isZh ? '工具' : 'Tool'}: ${call.toolName}',
+          style: TextStyle(
+            color: tokens.textTertiary,
+            fontSize: 11,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        if (formattedArgs.isNotEmpty && formattedArgs != '{}') ...[
+          const SizedBox(height: 5),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: tokens.borderSubtle, width: 0.6),
+            ),
+            child: Text(
+              TextUtils.truncate(formattedArgs, 600),
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 11.5,
+                fontFamily: 'monospace',
+                height: 1.38,
+              ),
+            ),
+          ),
+        ],
+        if (result != null && result!.content.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: isError
+                  ? tokens.dangerSoft.withValues(alpha: 0.5)
+                  : tokens.surface,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: isError
+                    ? tokens.danger.withValues(alpha: 0.35)
+                    : tokens.borderSubtle,
+                width: 0.6,
+              ),
+            ),
+            child: Text(
+              TextUtils.truncate(result!.content, 900),
+              style: TextStyle(
+                color: isError ? tokens.danger : tokens.textSecondary,
+                fontSize: 11.5,
+                fontFamily: 'monospace',
+                height: 1.38,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

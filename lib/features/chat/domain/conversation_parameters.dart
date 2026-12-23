@@ -64,7 +64,7 @@ class ConversationParameters {
     this.responseMode = ChatResponseMode.normal,
     this.activeSkillIds = const [],
     this.thinkingEffort = ThinkingEffort.off,
-    this.enableWebSearch = false,
+    this.enableWebSearch = true,
     this.branchState = const ConversationBranchState(),
   });
 
@@ -204,7 +204,7 @@ class ConversationParameters {
         thinkingEffort: ThinkingEffort.fromStorage(
           map['thinkingEffort'] as String? ?? 'off',
         ),
-        enableWebSearch: map['enableWebSearch'] as bool? ?? false,
+        enableWebSearch: map['enableWebSearch'] as bool? ?? true,
         branchState: ConversationBranchState.fromJson(map['branch']),
       );
     } catch (_) {

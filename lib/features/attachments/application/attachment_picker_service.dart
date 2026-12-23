@@ -108,21 +108,91 @@ class AttachmentPickerService {
     }
   }
 
-  /// 读取系统剪贴板中的图片（桌面端 `Cmd/Ctrl + V` 或手动点击“粘贴图片”）
-  Future<DraftAttachment?> readClipboardImage() async {
+  static const Set<String> _imageExtensions = {
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.gif',
+    '.bmp',
+    '.heic',
+    '.heif',
+  };
+
+  /// 读取系统剪贴板中的图片（支持截图/网页复制图片以及 Finder/资源管理器复制的图片文件）
+  Future<PickAttachmentsResult> readClipboardImages() async {
     try {
       final bytes = await Pasteboard.image;
-      if (bytes == null || bytes.isEmpty) return null;
-      if (bytes.length > AttachmentFileProcessor.maxRawFileBytes) return null;
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      return AttachmentFileProcessor.processBytes(
-        rawBytes: bytes,
-        fileName: 'clipboard_$stamp.png',
-        explicitMimeType: 'image/png',
+      if (bytes != null && bytes.isNotEmpty) {
+        if (bytes.length > AttachmentFileProcessor.maxRawFileBytes) {
+          return const PickAttachmentsResult(skippedTooLarge: 1);
+        }
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        return PickAttachmentsResult(
+          attachments: [
+            AttachmentFileProcessor.processBytes(
+              rawBytes: bytes,
+              fileName: 'clipboard_$stamp.png',
+              explicitMimeType: 'image/png',
+            ),
+          ],
+        );
+      }
+
+      // 兼容在 Finder / 资源管理器中直接 Cmd/Ctrl+C 复制的图片文件
+      final files = await Pasteboard.files();
+      if (files.isEmpty) return const PickAttachmentsResult();
+      final attachments = <DraftAttachment>[];
+      var skipped = 0;
+      var failed = 0;
+      for (final filePath in files) {
+        final ext = p.extension(filePath).toLowerCase();
+        if (!_imageExtensions.contains(ext)) continue;
+        final single = await processLocalFilePath(filePath);
+        attachments.addAll(single.attachments);
+        skipped += single.skippedTooLarge;
+        failed += single.failedCount;
+      }
+      return PickAttachmentsResult(
+        attachments: attachments,
+        skippedTooLarge: skipped,
+        failedCount: failed,
       );
     } catch (err) {
       AppLogger.debug('读取剪贴板图片不可用或为空: $err');
-      return null;
+      return const PickAttachmentsResult();
+    }
+  }
+
+  /// 读取系统剪贴板中的单张图片（兼容旧调用方）
+  Future<DraftAttachment?> readClipboardImage() async {
+    final result = await readClipboardImages();
+    return result.attachments.firstOrNull;
+  }
+
+  /// 直接读取并处理指定绝对路径的本地文件（供 `@` 快捷选文件或剪贴板文件粘贴复用）
+  Future<PickAttachmentsResult> processLocalFilePath(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) {
+        return const PickAttachmentsResult(failedCount: 1);
+      }
+      final len = await file.length();
+      if (len > AttachmentFileProcessor.maxRawFileBytes) {
+        return const PickAttachmentsResult(skippedTooLarge: 1);
+      }
+      final bytes = await file.readAsBytes();
+      return PickAttachmentsResult(
+        attachments: [
+          AttachmentFileProcessor.processBytes(
+            rawBytes: bytes,
+            fileName: p.basename(filePath),
+          ),
+        ],
+      );
+    } catch (err, stackTrace) {
+      AppLogger.warning('读取本地文件失败: $filePath', err, stackTrace);
+      return const PickAttachmentsResult(failedCount: 1);
     }
   }
 
