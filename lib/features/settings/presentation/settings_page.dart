@@ -14,6 +14,7 @@ import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
 import '../../../shared/widgets/gomao_toast.dart';
 import '../../assistants/presentation/assistants_settings_view.dart';
+import '../../providers/application/provider_service.dart';
 import '../../providers/presentation/providers_settings_view.dart';
 import '../../tools/presentation/tools_settings_view.dart';
 import '../../update/application/app_update_service.dart';
@@ -443,16 +444,55 @@ class _SettingsSectionContent extends HookConsumerWidget {
   }
 }
 
-/// 通用设置面板（外观、语言、输入与阅读偏好）
-class _GeneralSettingsPanel extends ConsumerWidget {
+/// 通用设置面板（外观、语言、输入与阅读偏好、标题生成模型）
+class _GeneralSettingsPanel extends HookConsumerWidget {
   const _GeneralSettingsPanel();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsProvider);
     final notifier = ref.read(appSettingsProvider.notifier);
+    final titleModelId = ref.watch(titleModelConfigIdProvider);
+    final enabledModels = ref.watch(enabledModelsProvider).value ?? const [];
+    final titleModelBtnKey = useMemoized(GlobalKey.new);
     final tokens = context.tokens;
     final l10n = context.l10n;
+
+    final selectedTitleModel = titleModelId == null
+        ? null
+        : enabledModels.where((m) => m.id == titleModelId).firstOrNull;
+
+    Future<void> handlePickTitleModel() async {
+      final picked = await showDesktopPopupMenu<String>(
+        context: context,
+        anchorKey: titleModelBtnKey,
+        alignRight: true,
+        minWidth: 236,
+        maxWidth: 300,
+        items: [
+          DesktopMenuItem<String>(
+            value: '__follow__',
+            label: l10n.titleModelFollowCurrent,
+            icon: CupertinoIcons.sparkles,
+            isSelected: selectedTitleModel == null,
+          ),
+          for (var i = 0; i < enabledModels.length; i++)
+            DesktopMenuItem<String>(
+              value: enabledModels[i].id,
+              label: enabledModels[i].displayName,
+              subtitle: enabledModels[i].modelId != enabledModels[i].displayName
+                  ? enabledModels[i].modelId
+                  : null,
+              dividerBefore: i == 0,
+              isSelected: selectedTitleModel?.id == enabledModels[i].id,
+            ),
+        ],
+      );
+      if (picked == null) return;
+      await ref
+          .read(titleModelConfigIdProvider.notifier)
+          .select(picked == '__follow__' ? null : picked);
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -532,6 +572,88 @@ class _GeneralSettingsPanel extends ConsumerWidget {
                 subtitle: l10n.autoCollapseThinkingSubtitle,
                 value: settings.autoCollapseThinking,
                 onChanged: notifier.setAutoCollapseThinking,
+              ),
+              Container(
+                height: 0.6,
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                color: tokens.borderSubtle,
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.titleModelTitle,
+                          style: TextStyle(
+                            color: tokens.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.titleModelSubtitle,
+                          style: TextStyle(
+                            color: tokens.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      key: titleModelBtnKey,
+                      behavior: HitTestBehavior.opaque,
+                      onTap: handlePickTitleModel,
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 196),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusSm,
+                          ),
+                          border: Border.all(
+                            color: tokens.borderSubtle,
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                selectedTitleModel?.displayName ??
+                                    l10n.titleModelFollowCurrent,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.textPrimary,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Icon(
+                              CupertinoIcons.chevron_down,
+                              size: 11.5,
+                              color: tokens.textTertiary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

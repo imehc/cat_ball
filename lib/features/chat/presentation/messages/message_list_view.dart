@@ -1398,10 +1398,16 @@ List<Widget> _buildChronologicalBlockWidgets({
                 b is ThinkingBlock ||
                 (b is TextBlock && b.text.isNotEmpty),
           );
+          final isActiveStreamingTail = isStreaming && !hasMoreVisible;
           widgets.add(
             Padding(
               padding: EdgeInsets.only(bottom: hasMoreVisible ? 10 : 0),
-              child: GomaoMarkdownBody(data: text),
+              child: isActiveStreamingTail
+                  ? _SmoothStreamingMarkdown(
+                      key: ValueKey('smooth_text_$i'),
+                      text: text,
+                    )
+                  : GomaoMarkdownBody(data: text),
             ),
           );
         }
@@ -1444,6 +1450,103 @@ List<Widget> _buildChronologicalBlockWidgets({
     }
   }
   return widgets;
+}
+
+/// 自适应平滑打字机 Markdown 渲染器（在服务端 SSE 按段突发下发时平滑拆帧展现，兼顾 40fps 丝滑手感与不滞后追赶）
+class _SmoothStreamingMarkdown extends StatefulWidget {
+  const _SmoothStreamingMarkdown({super.key, required this.text});
+
+  final String text;
+
+  @override
+  State<_SmoothStreamingMarkdown> createState() =>
+      _SmoothStreamingMarkdownState();
+}
+
+class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
+  Timer? _timer;
+  int _visibleLength = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 首批短片段直接平滑起跑，避免首字延迟
+    _visibleLength = widget.text.length <= 6
+        ? widget.text.length
+        : _safeAdvance(widget.text, 0, 4);
+    _ensureTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmoothStreamingMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text.length < _visibleLength) {
+      _visibleLength = widget.text.length;
+    }
+    _ensureTimer();
+  }
+
+  /// 按 UTF-16 安全步进，避免截断 Emoji 或生僻汉字代理对
+  static int _safeAdvance(String source, int current, int step) {
+    var next = (current + step).clamp(0, source.length);
+    if (next > 0 && next < source.length) {
+      final prevUnit = source.codeUnitAt(next - 1);
+      if (prevUnit >= 0xD800 && prevUnit <= 0xDBFF) {
+        next++;
+      }
+    }
+    return next;
+  }
+
+  void _ensureTimer() {
+    if (_visibleLength >= widget.text.length) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
+    _timer = Timer.periodic(const Duration(milliseconds: 24), (_) {
+      if (!mounted) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
+      final targetLen = widget.text.length;
+      final backlog = targetLen - _visibleLength;
+      if (backlog <= 0) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
+      final int step;
+      if (backlog <= 8) {
+        step = 2;
+      } else if (backlog <= 36) {
+        step = (backlog / 5).ceil();
+      } else if (backlog <= 140) {
+        step = (backlog / 4).ceil();
+      } else {
+        step = (backlog / 3).ceil();
+      }
+      setState(() {
+        _visibleLength = _safeAdvance(widget.text, _visibleLength, step);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slice = _visibleLength >= widget.text.length
+        ? widget.text
+        : widget.text.substring(0, _visibleLength);
+    return GomaoMarkdownBody(data: slice);
+  }
 }
 
 /// 将底层工具名和 JSON 参数解析为面向用户的 ChatGPT / WorkBuddy 风格可读动作描述

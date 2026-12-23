@@ -18,6 +18,7 @@ class PreferencesStorage {
   static const String _keyAutoCollapseThinking = 'gomao_auto_collapse_thinking';
   static const String _keyActiveConversationId = 'gomao_active_conversation_id';
   static const String _keyIgnoredUpdateVersion = 'gomao_ignored_update_version';
+  static const String _keyTitleModelConfigId = 'gomao_title_model_config_id';
 
   /// 读取主题模式索引（0: system, 1: light, 2: dark）
   int get themeModeIndex => _prefs.getInt(_keyThemeMode) ?? 0;
@@ -91,6 +92,18 @@ class PreferencesStorage {
       await _prefs.remove(_keyIgnoredUpdateVersion);
     } else {
       await _prefs.setString(_keyIgnoredUpdateVersion, version);
+    }
+  }
+
+  /// 读取对话标题生成专用模型配置 ID（`null` 表示跟随当前对话模型）
+  String? get titleModelConfigId => _prefs.getString(_keyTitleModelConfigId);
+
+  /// 保存对话标题生成专用模型配置 ID（传 `null` 恢复跟随当前对话模型）
+  Future<void> setTitleModelConfigId(String? modelConfigId) async {
+    if (modelConfigId == null || modelConfigId.isEmpty) {
+      await _prefs.remove(_keyTitleModelConfigId);
+    } else {
+      await _prefs.setString(_keyTitleModelConfigId, modelConfigId);
     }
   }
 }

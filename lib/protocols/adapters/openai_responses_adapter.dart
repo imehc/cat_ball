@@ -149,7 +149,12 @@ class OpenAiResponsesAdapter extends LlmProtocolAdapter {
         '${config.normalizedBaseUrl}/responses',
         data: buildRequestBody(request),
         options: Options(
-          headers: _buildHeaders(config),
+          headers: {
+            'Accept': 'text/event-stream',
+            'Accept-Encoding': 'identity',
+            'Cache-Control': 'no-cache',
+            ..._buildHeaders(config),
+          },
           responseType: ResponseType.stream,
         ),
         cancelToken: cancelToken,

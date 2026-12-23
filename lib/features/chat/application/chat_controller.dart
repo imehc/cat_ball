@@ -15,6 +15,7 @@ import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
 import '../../attachments/application/file_processor.dart';
 import '../../providers/application/provider_service.dart';
+import '../../settings/domain/app_settings.dart';
 import '../../tools/application/builtin_agent_tools.dart';
 import '../../tools/application/mcp_client.dart';
 import '../../tools/domain/tool_configs.dart';
@@ -609,10 +610,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final initialTitleSource = trimmed.isNotEmpty
         ? trimmed
         : attachments.first.fileName;
+    final initialPlaceholder = _buildPlaceholderTitle(initialTitleSource);
 
     var isFirstRound = false;
+    String? expectedAutoTitlePlaceholder;
     if (conversation == null) {
       isFirstRound = true;
+      expectedAutoTitlePlaceholder = initialPlaceholder;
       final draft = ref.read(chatDraftProvider);
       final activeWorkspaceId = ref.read(activeWorkspaceIdProvider);
       final newId = _uuid.v4();
@@ -620,10 +624,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       await db.conversationDao.upsertConversation(
         ConversationsCompanion.insert(
           id: newId,
-          title: TextUtils.truncate(
-            initialTitleSource.replaceAll('\n', ' '),
-            32,
-          ),
+          title: initialPlaceholder,
           modelConfigId: Value(model.id),
           assistantId: Value(draft.assistantId),
           systemPromptOverride: Value(draft.systemPromptOverride),
@@ -641,6 +642,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         conversation.id,
       );
       isFirstRound = existingMsgs.isEmpty;
+      if (isFirstRound) {
+        expectedAutoTitlePlaceholder = conversation.title;
+      }
       // 确保会话记录当前使用的模型 ID
       if (conversation.modelConfigId != model.id) {
         await db.conversationDao.updateModelConfig(conversation.id, model.id);
@@ -748,10 +752,54 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       parentMessageId: userMessageId,
     );
 
-    // 3. 首轮对话成功结束后异步生成精简标题（静默执行，失败不影响主流程）
-    if (succeeded && isFirstRound && trimmed.isNotEmpty) {
-      unawaited(_autoGenerateTitle(conversation.id, trimmed, model));
+    // 3. 首轮对话结束后异步生成精简 AI 标题（支持纯文件/图文消息，结合首轮问答摘要；失败时优雅降级为精简首句）
+    if (isFirstRound) {
+      final fallbackTitle = TextUtils.truncate(
+        initialTitleSource.replaceAll(RegExp(r'\s+'), ' ').trim(),
+        24,
+      );
+      if (succeeded) {
+        unawaited(
+          _autoGenerateTitle(
+            conversationId: conversation.id,
+            fallbackModel: model,
+            expectedCurrentTitle: expectedAutoTitlePlaceholder,
+            fallbackTitle: fallbackTitle,
+          ),
+        );
+      } else if (expectedAutoTitlePlaceholder != null &&
+          fallbackTitle.isNotEmpty) {
+        // 若首轮请求失败/被取消，避免侧边栏长期停留在“新对话”，平滑回退为精简首句
+        final latest = await db.conversationDao.getConversationById(
+          conversation.id,
+        );
+        if (latest != null && latest.title == expectedAutoTitlePlaceholder) {
+          await db.conversationDao.renameConversation(
+            conversation.id,
+            fallbackTitle,
+          );
+        }
+      }
     }
+  }
+
+  /// 手动触发 AI 重新生成指定会话的标题（供侧边栏右键/`...` 菜单调用），成功返回新标题
+  Future<String?> regenerateConversationTitle(String conversationId) async {
+    final db = ref.read(appDatabaseProvider);
+    final conv = await db.conversationDao.getConversationById(conversationId);
+    if (conv == null) return null;
+    final fallbackModel = await resolveActiveModel(conversation: conv);
+    if (fallbackModel == null) {
+      throw const LlmException(
+        kind: LlmErrorKind.unsupported,
+        message: '未找到可用模型，请先配置模型服务商',
+      );
+    }
+    return _autoGenerateTitle(
+      conversationId: conversationId,
+      fallbackModel: fallbackModel,
+      throwOnError: true,
+    );
   }
 
   /// 切换指定分叉点到目标兄弟分支（保留全部历史版本，支持 `< 1 / 2 >` 自由来回切换）
@@ -1979,30 +2027,180 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     );
   }
 
-  /// 首轮对话完成后静默调用当前模型生成 4~14 字精炼标题
-  Future<void> _autoGenerateTitle(
-    String conversationId,
-    String firstUserMessage,
-    ModelConfigEntity model,
-  ) async {
+  /// 新建会话尚未完成 AI 命名时的简洁初始占位标题
+  static String _buildPlaceholderTitle(String source) {
+    final hasCjk = RegExp(r'[一-鿿]').hasMatch(source);
+    final trimmed = source.trim();
+    if (trimmed.isNotEmpty && !hasCjk && RegExp(r'^[a-zA-Z0-9\s\p{P}]+$', unicode: true).hasMatch(trimmed)) {
+      return 'New Chat';
+    }
+    return '新对话';
+  }
+
+  /// 清洗大模型返回的对话标题（剔除思考标签、Markdown 符号、前缀说明、引号与多余标点）
+  static String sanitizeGeneratedTitle(String raw) {
+    var cleaned = raw
+        .replaceAll(
+          RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false),
+          '',
+        )
+        .replaceAll(
+          RegExp(r'<thought>[\s\S]*?</thought>', caseSensitive: false),
+          '',
+        )
+        .replaceAll(RegExp(r'<think>[\s\S]*$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<thought>[\s\S]*$', caseSensitive: false), '')
+        .trim();
+
+    if (cleaned.isEmpty) return '';
+
+    // 取第一行非空内容
+    final firstLine = cleaned
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    if (firstLine.isEmpty) return '';
+
+    cleaned = firstLine
+        // 去除 Markdown 标题/引用/列表/粗体/反引号
+        .replaceAll(RegExp(r'^[#>\-\*\s`]+'), '')
+        .replaceAll(RegExp(r'[\*`]+'), '')
+        // 去除常见前缀
+        .replaceFirst(
+          RegExp(
+            r'^(对话标题|会话标题|标题|主题|Title|Topic|Summary)\s*[:：\-—]\s*',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        // 去除首尾引号与尾部句末标点
+        .replaceAll(
+          RegExp(r'''^["'“”‘’「」『』《》【】\[\]\(\)\s]+|["'“”‘’「」『』《》【】\[\]\(\)。\.!！?？:：;；\s]+$'''),
+          '',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    if (cleaned.isEmpty) return '';
+    return TextUtils.truncate(cleaned, 28);
+  }
+
+  /// 调用专用标题模型（或当前会话模型）结合首轮问答与附件信息生成精炼标题
+  Future<String?> _autoGenerateTitle({
+    required String conversationId,
+    required ModelConfigEntity fallbackModel,
+    String? expectedCurrentTitle,
+    String? fallbackTitle,
+    bool throwOnError = false,
+  }) async {
     try {
       final db = ref.read(appDatabaseProvider);
-      final provider = await db.providerDao.getProviderById(model.providerId);
-      if (provider == null) return;
+      final conv = await db.conversationDao.getConversationById(conversationId);
+      if (conv == null) return null;
+
+      // 若用户在生成前已经手动重命名，自动流程尊重用户修改不覆盖
+      if (expectedCurrentTitle != null && conv.title != expectedCurrentTitle) {
+        return null;
+      }
+
+      // 优先使用用户在设置中指定的专用标题生成模型
+      ModelConfigEntity targetModel = fallbackModel;
+      final preferredTitleModelId = ref.read(titleModelConfigIdProvider);
+      if (preferredTitleModelId != null && preferredTitleModelId.isNotEmpty) {
+        final hit = await db.providerDao.getModelById(preferredTitleModelId);
+        if (hit != null && hit.enabled) {
+          final hitProvider = await db.providerDao.getProviderById(
+            hit.providerId,
+          );
+          if (hitProvider != null && hitProvider.enabled) {
+            targetModel = hit;
+          }
+        }
+      }
+
+      final provider = await db.providerDao.getProviderById(
+        targetModel.providerId,
+      );
+      if (provider == null) return null;
       final config = await ref
           .read(providerServiceProvider)
           .buildRuntimeConfig(provider);
 
+      // 组装首轮用户提问、附件名与首段 AI 回复摘要作为标题上下文
+      final allMessages = await db.messageDao.getMessagesByConversation(
+        conversationId,
+      );
+      final params = ConversationParameters.fromJsonString(conv.parametersJson);
+      final activePath = ConversationBranchTree.resolveActivePath(
+        allMessages: allMessages,
+        branchState: params.branchState,
+      ).map((n) => n.message).toList();
+
+      String? firstUserText;
+      final firstUserFiles = <String>[];
+      String? firstAssistantText;
+
+      for (final m in activePath) {
+        final blocks = decodeMessageBlocks(m.blocksJson);
+        if (m.role == 'user' && firstUserText == null && firstUserFiles.isEmpty) {
+          final texts = blocks
+              .whereType<TextBlock>()
+              .map((b) => b.text.trim())
+              .where((t) => t.isNotEmpty)
+              .join('\n');
+          if (texts.isNotEmpty) firstUserText = texts;
+          for (final att in blocks.whereType<AttachmentBlock>()) {
+            firstUserFiles.add(att.fileName);
+          }
+        } else if (m.role == 'assistant' && firstAssistantText == null) {
+          final texts = blocks
+              .whereType<TextBlock>()
+              .map((b) => b.text.trim())
+              .where((t) => t.isNotEmpty)
+              .join('\n');
+          if (texts.isNotEmpty) firstAssistantText = texts;
+        }
+        if ((firstUserText != null || firstUserFiles.isNotEmpty) &&
+            firstAssistantText != null) {
+          break;
+        }
+      }
+
+      if ((firstUserText == null || firstUserText.isEmpty) &&
+          firstUserFiles.isEmpty) {
+        return null;
+      }
+
+      final contextBuf = StringBuffer();
+      if (firstUserFiles.isNotEmpty) {
+        contextBuf.writeln('用户附带文件：${firstUserFiles.join('、')}');
+      }
+      if (firstUserText != null && firstUserText.isNotEmpty) {
+        contextBuf.writeln('用户提问：${TextUtils.truncate(firstUserText, 320)}');
+      }
+      if (firstAssistantText != null && firstAssistantText.isNotEmpty) {
+        contextBuf.writeln(
+          '助手回复摘要：${TextUtils.truncate(firstAssistantText, 260)}',
+        );
+      }
+
       final request = LlmChatRequest(
-        modelId: model.modelId,
-        systemPrompt: '请根据用户的提问总结一个不超过 14 个字的简短对话标题。不要加引号、句号或任何解释，直接输出标题文本。',
+        modelId: targetModel.modelId,
+        systemPrompt:
+            '你是对话标题生成器。请根据以下对话内容提炼一个自然、准确、简洁的标题。\n'
+            '规则：\n'
+            '1. 与用户提问使用相同语言：中文控制在 4~14 个字，英文控制在 3~6 个词；\n'
+            '2. 只输出最终标题文本，不要输出“标题：”等前缀，不要加引号、书名号、Markdown 符号或句末标点；\n'
+            '3. 突出核心意图或涉及的文件/主题，不要照抄客套词。',
         messages: [
           LlmMessageInput(
             role: 'user',
-            text: TextUtils.truncate(firstUserMessage, 300),
+            text: contextBuf.toString().trim(),
           ),
         ],
-        maxOutputTokens: 48,
+        temperature: 0.3,
+        // 推理类模型部分接口可能先消耗内部思考 token，预留充足预算防止正文被截空
+        maxOutputTokens: targetModel.supportsReasoning ? 512 : 128,
         thinkingEffort: ThinkingEffort.off,
       );
 
@@ -2016,18 +2214,56 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         }
       }
 
-      final cleanTitle = buf
-          .toString()
-          .trim()
-          .replaceAll(RegExp(r'^["「『《]+|["」』》。.!?！？]+$'), '')
-          .replaceAll('\n', ' ')
-          .trim();
-      if (cleanTitle.isNotEmpty && cleanTitle.length <= 40) {
+      final cleanTitle = sanitizeGeneratedTitle(buf.toString());
+      if (cleanTitle.isNotEmpty) {
+        // 写回前二次确认用户期间未手动修改过标题
+        if (expectedCurrentTitle != null) {
+          final latest = await db.conversationDao.getConversationById(
+            conversationId,
+          );
+          if (latest == null || latest.title != expectedCurrentTitle) {
+            return null;
+          }
+        }
         await db.conversationDao.renameConversation(conversationId, cleanTitle);
+        return cleanTitle;
       }
+
+      // 模型返回空内容时按需回退到精简首句，避免一直停留在“新对话”
+      if (expectedCurrentTitle != null &&
+          fallbackTitle != null &&
+          fallbackTitle.isNotEmpty) {
+        final latest = await db.conversationDao.getConversationById(
+          conversationId,
+        );
+        if (latest != null && latest.title == expectedCurrentTitle) {
+          await db.conversationDao.renameConversation(
+            conversationId,
+            fallbackTitle,
+          );
+        }
+      }
+      return null;
     } catch (err) {
-      // 自动生成标题属于增强体验，失败静默忽略即可
+      if (expectedCurrentTitle != null &&
+          fallbackTitle != null &&
+          fallbackTitle.isNotEmpty) {
+        try {
+          final db = ref.read(appDatabaseProvider);
+          final latest = await db.conversationDao.getConversationById(
+            conversationId,
+          );
+          if (latest != null && latest.title == expectedCurrentTitle) {
+            await db.conversationDao.renameConversation(
+              conversationId,
+              fallbackTitle,
+            );
+          }
+        } catch (_) {}
+      }
+      if (throwOnError) rethrow;
       AppLogger.debug('自动生成会话标题已跳过: $err');
+      return null;
     }
   }
 

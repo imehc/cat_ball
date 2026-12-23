@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -104,3 +105,24 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await ref.read(preferencesStorageProvider).setAutoCollapseThinking(enabled);
   }
 }
+
+/// 对话标题生成模型偏好（`null` 表示跟随当前对话模型）
+class TitleModelConfigIdNotifier extends Notifier<String?> {
+  @override
+  String? build() {
+    return ref.watch(preferencesStorageProvider).titleModelConfigId;
+  }
+
+  Future<void> select(String? modelConfigId) async {
+    final normalized = modelConfigId?.trim();
+    state = (normalized == null || normalized.isEmpty) ? null : normalized;
+    await ref
+        .read(preferencesStorageProvider)
+        .setTitleModelConfigId(state);
+  }
+}
+
+final titleModelConfigIdProvider =
+    NotifierProvider<TitleModelConfigIdNotifier, String?>(
+      TitleModelConfigIdNotifier.new,
+    );

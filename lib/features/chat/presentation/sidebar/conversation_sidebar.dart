@@ -13,6 +13,8 @@ import '../../../../core/database/app_database.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
+import '../../../../shared/widgets/gomao_toast.dart';
+import '../../application/chat_controller.dart';
 import '../../application/conversation_providers.dart';
 import '../../domain/workspace.dart';
 
@@ -1258,6 +1260,11 @@ class _ConversationTile extends HookConsumerWidget {
         label: l10n.rename,
         icon: CupertinoIcons.pencil,
       ),
+      DesktopMenuItem(
+        value: 'ai_title',
+        label: l10n.regenerateTitle,
+        icon: CupertinoIcons.sparkles,
+      ),
       if (workspaces.isNotEmpty)
         DesktopMenuItem<String>(
           label: l10n.moveToWorkspace,
@@ -1288,6 +1295,8 @@ class _ConversationTile extends HookConsumerWidget {
           .togglePin(conversation.id, currentlyPinned: conversation.isPinned);
     } else if (picked == 'rename') {
       _showRenameDialog(context, ref);
+    } else if (picked == 'ai_title') {
+      await _handleRegenerateTitle(context, ref);
     } else if (picked == 'delete') {
       _showDeleteConfirm(context, ref);
     } else if (picked == 'ws:clear') {
@@ -1334,6 +1343,13 @@ class _ConversationTile extends HookConsumerWidget {
             child: Text(l10n.rename),
           ),
           CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(sheetContext).pop();
+              _handleRegenerateTitle(context, ref);
+            },
+            child: Text(l10n.regenerateTitle),
+          ),
+          CupertinoActionSheetAction(
             isDestructiveAction: true,
             onPressed: () {
               Navigator.of(sheetContext).pop();
@@ -1348,6 +1364,32 @@ class _ConversationTile extends HookConsumerWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _handleRegenerateTitle(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final l10n = context.l10n;
+    try {
+      final generated = await ref
+          .read(chatControllerProvider.notifier)
+          .regenerateConversationTitle(conversation.id);
+      if (!context.mounted) return;
+      if (generated != null && generated.isNotEmpty) {
+        GomaoToast.show(
+          context,
+          '${l10n.titleGenerated}：$generated',
+          icon: CupertinoIcons.sparkles,
+        );
+      } else {
+        GomaoToast.show(context, l10n.titleGenerationFailed, isError: true);
+      }
+    } catch (err) {
+      if (context.mounted) {
+        GomaoToast.show(context, '$err', isError: true);
+      }
+    }
   }
 
   void _showRenameDialog(BuildContext context, WidgetRef ref) {

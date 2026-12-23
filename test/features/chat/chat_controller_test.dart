@@ -176,7 +176,7 @@ void main() {
     var replyIndex = 0;
     final adapter = _ScriptedAdapter((req, _) async* {
       // 跳过自动标题请求
-      if (req.maxOutputTokens == 48) {
+      if (req.systemPrompt?.contains('对话标题') == true) {
         yield const ContentDeltaEvent('测试对话');
         return;
       }
@@ -245,5 +245,49 @@ void main() {
     path = await readActivePath();
     expect(path[0].message.plainText, '原始提问');
     expect(path[1].message.plainText, '回复 #1: 原始提问');
+  });
+
+  test('sanitizeGeneratedTitle 正确清洗思考标签、Markdown 与前缀，并支持手动重新生成标题', () async {
+    expect(
+      ChatController.sanitizeGeneratedTitle(
+        '<think>分析一下</think>\n**标题：《Flutter 工作区优化》！**\n补充说明',
+      ),
+      'Flutter 工作区优化',
+    );
+    expect(
+      ChatController.sanitizeGeneratedTitle('Title: "Fix Streaming Smoothness."'),
+      'Fix Streaming Smoothness',
+    );
+
+    var callCount = 0;
+    final adapter = _ScriptedAdapter((req, _) async* {
+      callCount++;
+      if (callCount == 1) {
+        yield const ContentDeltaEvent('这是一段关于 Flutter 流式输出的解答');
+        yield const DoneEvent(finishReason: 'stop');
+      } else if (callCount == 2) {
+        yield const ContentDeltaEvent('流式输出优化');
+        yield const DoneEvent(finishReason: 'stop');
+      } else {
+        yield const ContentDeltaEvent('标题：平滑打字机流式方案');
+        yield const DoneEvent(finishReason: 'stop');
+      }
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    final ctrl = container.read(chatControllerProvider.notifier);
+    await ctrl.sendMessage(text: '如何让流式输出像打字机一样平滑？');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final activeId = container.read(activeConversationIdProvider)!;
+    final afterAuto = await db.conversationDao.getConversationById(activeId);
+    expect(afterAuto?.title, '流式输出优化');
+
+    final regenerated = await ctrl.regenerateConversationTitle(activeId);
+    expect(regenerated, '平滑打字机流式方案');
+    final afterRegen = await db.conversationDao.getConversationById(activeId);
+    expect(afterRegen?.title, '平滑打字机流式方案');
   });
 }
