@@ -439,8 +439,8 @@ class FileDiffPreviewCard extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final l10n = context.l10n;
     final isDark = context.isDark;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final isReverted = useState(false);
     final isApplyingRevert = useState(false);
 
@@ -485,7 +485,7 @@ class FileDiffPreviewCard extends HookWidget {
           if (context.mounted) {
             GomaoToast.show(
               context,
-              isZh ? '已回退更改：$filePath' : 'Reverted: $filePath',
+              l10n.diffRevertedToast(filePath),
               icon: CupertinoIcons.arrow_uturn_left,
             );
           }
@@ -497,7 +497,7 @@ class FileDiffPreviewCard extends HookWidget {
           if (context.mounted) {
             GomaoToast.show(
               context,
-              isZh ? '已重新应用更改：$filePath' : 'Re-applied: $filePath',
+              l10n.diffReappliedToast(filePath),
               icon: CupertinoIcons.checkmark_alt,
             );
           }
@@ -506,7 +506,7 @@ class FileDiffPreviewCard extends HookWidget {
         if (context.mounted) {
           GomaoToast.show(
             context,
-            '${isZh ? '文件操作失败' : 'File operation failed'}: $err',
+            l10n.diffFileOpFailed('$err'),
             isError: true,
           );
         }
@@ -570,7 +570,7 @@ class FileDiffPreviewCard extends HookWidget {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      isZh ? '新建' : 'NEW',
+                      l10n.diffNewBadge,
                       style: TextStyle(
                         color: addFg,
                         fontSize: 10,
@@ -625,8 +625,8 @@ class FileDiffPreviewCard extends HookWidget {
                             const SizedBox(width: 4),
                             Text(
                               isReverted.value
-                                  ? (isZh ? '重新应用' : 'Re-apply')
-                                  : (isZh ? '回退更改' : 'Revert'),
+                                  ? l10n.diffReapply
+                                  : l10n.diffRevert,
                               style: TextStyle(
                                 color: isReverted.value
                                     ? tokens.accent
@@ -650,7 +650,7 @@ class FileDiffPreviewCard extends HookWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Text(
-                isZh ? '文件内容无实质变化' : 'No content changes',
+                l10n.diffNoChanges,
                 style: TextStyle(color: tokens.textTertiary, fontSize: 12),
               ),
             )

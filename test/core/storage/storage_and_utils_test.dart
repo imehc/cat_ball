@@ -40,6 +40,18 @@ void main() {
       expect(TextUtils.formatDurationMs(650), '650ms');
       expect(TextUtils.formatDurationMs(3450), '3.5s');
       expect(TextUtils.formatDurationMs(75000), '1m 15s');
+      expect(
+        TextUtils.formatTokensPerSecond(outputTokens: 241, durationMs: 5000),
+        '48.2 tok/s',
+      );
+      expect(
+        TextUtils.formatTokensPerSecond(outputTokens: 600, durationMs: 4000),
+        '150 tok/s',
+      );
+      expect(
+        TextUtils.formatTokensPerSecond(outputTokens: 0, durationMs: 4000),
+        isNull,
+      );
     });
 
     test('日志敏感凭据自动脱敏', () {

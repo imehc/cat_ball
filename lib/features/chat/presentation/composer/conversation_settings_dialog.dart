@@ -154,12 +154,11 @@ class _ContextUsageCard extends HookConsumerWidget {
         ? ConversationParameters.fromJsonString(conversation!.parametersJson)
         : draft.parameters;
 
-    final contextTokenLimit = useState<int?>(currentParams.contextTokenLimit);
-    final autoCompact = useState(currentParams.autoCompactContext);
     final compacting = useState(false);
 
-    final effectiveLimit =
-        contextTokenLimit.value ?? activeModel?.contextWindow ?? 128000;
+    final effectiveLimit = currentParams.effectiveContextLimit(
+      activeModel?.contextWindow,
+    );
     final estimatedTokens = estimateConversationContextTokens(
       allMessages: allMessages,
       parameters: currentParams,
@@ -175,24 +174,6 @@ class _ContextUsageCard extends HookConsumerWidget {
         : usageRatio >= 0.65
         ? tokens.warning
         : tokens.accent;
-
-    Future<void> persistParams({
-      int? nextLimit,
-      bool clearLimit = false,
-      bool? nextAutoCompact,
-    }) {
-      final updated = currentParams.copyWith(
-        contextTokenLimit: nextLimit,
-        clearContextTokenLimit: clearLimit,
-        autoCompactContext: nextAutoCompact ?? autoCompact.value,
-      );
-      return ref
-          .read(chatControllerProvider.notifier)
-          .updateConversationSettings(
-            conversationId: conversation?.id,
-            parameters: updated,
-          );
-    }
 
     Future<void> handleCompactNow() async {
       if (convId == null || compacting.value) return;
@@ -281,109 +262,18 @@ class _ContextUsageCard extends HookConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
 
-          // 上下文上限选项（点击即生效）
+          // 自动压缩说明（默认始终开启，无需额外开关）
           Text(
-            l10n.contextWindowSettingLabel,
+            l10n.autoCompactContextSubtitle,
             style: TextStyle(
-              color: tokens.textSecondary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+              color: tokens.textTertiary,
+              fontSize: 11.5,
+              height: 1.4,
               decoration: TextDecoration.none,
+              fontWeight: FontWeight.w400,
             ),
-          ),
-          const SizedBox(height: 7),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final opt in <int?>[null, 32000, 64000, 128000, 200000])
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () {
-                      contextTokenLimit.value = opt;
-                      persistParams(nextLimit: opt, clearLimit: opt == null);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: contextTokenLimit.value == opt
-                            ? tokens.accentSoft
-                            : tokens.surfaceSecondary,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: contextTokenLimit.value == opt
-                              ? tokens.accent
-                              : tokens.borderSubtle,
-                          width: 0.7,
-                        ),
-                      ),
-                      child: Text(
-                        opt == null
-                            ? l10n.contextWindowAuto
-                            : formatCompactTokens(opt),
-                        style: TextStyle(
-                          color: contextTokenLimit.value == opt
-                              ? tokens.accent
-                              : tokens.textSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(height: 0.6, color: tokens.borderSubtle),
-          const SizedBox(height: 12),
-
-          // 自动压缩开关（切换即生效）
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.autoCompactContextTitle,
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.autoCompactContextSubtitle,
-                      style: TextStyle(
-                        color: tokens.textTertiary,
-                        fontSize: 11.5,
-                        decoration: TextDecoration.none,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              CupertinoSwitch(
-                value: autoCompact.value,
-                activeTrackColor: tokens.accent,
-                onChanged: (v) {
-                  autoCompact.value = v;
-                  persistParams(nextAutoCompact: v);
-                },
-              ),
-            ],
           ),
 
           if (convId != null && allMessages.length > 4) ...[

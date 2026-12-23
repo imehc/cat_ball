@@ -861,7 +861,6 @@ class ChatComposer extends HookConsumerWidget {
       );
     }
 
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final trigger = activeTrigger.value;
     final canonicalWorkspaceRoots = effectiveContextDirs;
 
@@ -990,12 +989,10 @@ class ChatComposer extends HookConsumerWidget {
             quickCommandItems.add(
               _QuickCommandItem(
                 id: 'reauth_dir:$effectiveBrowseDir',
-                title: isZh
-                    ? '重新授权访问「${ChatWorkspace.folderDisplayName(effectiveBrowseDir)}」'
-                    : 'Re-authorize "${ChatWorkspace.folderDisplayName(effectiveBrowseDir)}"',
-                subtitle: isZh
-                    ? 'macOS 沙盒需要确认文件夹读取权限，点击后即可直接浏览与搜索'
-                    : 'Confirm folder access permission in macOS sandbox to browse inline',
+                title: l10n.quickReauthFolderTitle(
+                  ChatWorkspace.folderDisplayName(effectiveBrowseDir),
+                ),
+                subtitle: l10n.quickReauthFolderSubtitle,
                 icon: CupertinoIcons.lock_shield,
               ),
             );
@@ -1004,10 +1001,8 @@ class ChatComposer extends HookConsumerWidget {
             quickCommandItems.add(
               _QuickCommandItem(
                 id: 'link_workspace_folder',
-                title: isZh ? '关联本地文件夹…' : 'Link local folder...',
-                subtitle: isZh
-                    ? '关联后可直接在 @ 面板中浏览和搜索任意文件'
-                    : 'Link a folder to browse and search files directly here',
+                title: l10n.quickLinkFolderTitle,
+                subtitle: l10n.quickLinkFolderSubtitle,
                 icon: CupertinoIcons.folder_badge_plus,
               ),
             );
@@ -1019,9 +1014,7 @@ class ChatComposer extends HookConsumerWidget {
                       ? 'dir:${entry.absolutePath}'
                       : 'file:${entry.absolutePath}',
                   title: entry.fileName,
-                  subtitle: entry.isDirectory
-                      ? (isZh ? '点击进入文件夹' : 'Open folder')
-                      : null,
+                  subtitle: entry.isDirectory ? l10n.quickOpenFolderHint : null,
                   icon: entry.isDirectory
                       ? CupertinoIcons.folder_fill
                       : _iconForFileExtension(entry.fileName),
@@ -1095,10 +1088,8 @@ class ChatComposer extends HookConsumerWidget {
           quickCommandItems.add(
             _QuickCommandItem(
               id: 'pick_local_file',
-              title: isZh ? '从系统选择外部文件…' : 'Pick external file...',
-              subtitle: isZh
-                  ? '打开系统文件选择器添加工作区外的文件'
-                  : 'Choose a file outside linked folders',
+              title: l10n.quickPickExternalFileTitle,
+              subtitle: l10n.quickPickExternalFileSubtitle,
               icon: CupertinoIcons.paperclip,
               dividerBefore: quickCommandItems.isNotEmpty,
             ),
@@ -1249,11 +1240,11 @@ class ChatComposer extends HookConsumerWidget {
         : _QuickOverlayViewState(
             kind: trigger.kind,
             headerTitle: trigger.kind == _ComposerTriggerKind.slash
-                ? (isZh ? '选择技能与指令' : 'Skills & Commands')
-                : (isZh ? '选择上下文' : 'Attach Context'),
+                ? l10n.quickSkillsHeader
+                : l10n.quickContextHeader,
             emptyHint: trigger.kind == _ComposerTriggerKind.slash
-                ? (isZh ? '未找到匹配的技能或指令' : 'No matching skills or commands')
-                : (isZh ? '该目录下暂无匹配文件' : 'No matching files'),
+                ? l10n.quickSkillsEmpty
+                : l10n.quickFilesEmpty,
             items: quickCommandItems,
             selectedIndex: clampedQuickIdx,
             keyboardNavTick: keyboardNavTick.value,
@@ -2352,7 +2343,7 @@ class _QueuedMessagesBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = context.l10n;
 
     return Container(
       width: double.infinity,
@@ -2387,9 +2378,7 @@ class _QueuedMessagesBar extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                isZh
-                    ? '待发送队列（${items.length}）· 当前回复完成后自动发送'
-                    : 'Queued (${items.length}) · Sends after current reply',
+                l10n.queuedMessagesHeader(items.length),
                 style: TextStyle(
                   color: tokens.textSecondary,
                   fontSize: 11.5,
@@ -2435,12 +2424,12 @@ class _QueuedMessageRow extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = context.l10n;
     final preview = item.text.isNotEmpty
         ? item.text.replaceAll('\n', ' ')
         : item.attachments.isNotEmpty
         ? item.attachments.map((a) => a.fileName).join(', ')
-        : (isZh ? '技能指令 (${item.skillIds.length})' : 'Skill (${item.skillIds.length})');
+        : l10n.queuedSkillPreview(item.skillIds.length);
 
     return Row(
       children: [
@@ -2466,9 +2455,7 @@ class _QueuedMessageRow extends HookWidget {
         ),
         const SizedBox(width: 8),
         DesktopTooltip(
-          message: isZh
-              ? '立即中止当前生成并发送此消息'
-              : 'Interrupt current reply and send now',
+          message: l10n.queuedInterruptTooltip,
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
@@ -2493,7 +2480,7 @@ class _QueuedMessageRow extends HookWidget {
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      isZh ? '立即插队' : 'Send now',
+                      l10n.queuedInterruptAction,
                       style: TextStyle(
                         color: tokens.accent,
                         fontSize: 11.5,
@@ -2511,14 +2498,14 @@ class _QueuedMessageRow extends HookWidget {
           icon: CupertinoIcons.pencil,
           size: 24,
           iconSize: 12.5,
-          semanticLabel: isZh ? '撤回到输入框编辑' : 'Edit in composer',
+          semanticLabel: l10n.queuedEditRecall,
           onTap: onEditRecall,
         ),
         DesktopIconButton(
           icon: CupertinoIcons.xmark,
           size: 24,
           iconSize: 12,
-          semanticLabel: isZh ? '取消发送' : 'Remove from queue',
+          semanticLabel: l10n.queuedRemove,
           onTap: onRemove,
         ),
       ],
@@ -3322,7 +3309,7 @@ class _QuickCommandOverlaySurfaceState
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = context.l10n;
     final vs = widget.viewState;
 
     return Container(
@@ -3363,7 +3350,7 @@ class _QuickCommandOverlaySurfaceState
                 ),
                 const Spacer(),
                 Text(
-                  isZh ? '↑↓ 选择 · Enter 确认' : '↑↓ Navigate · Enter Select',
+                  l10n.quickKeyNavHint,
                   style: TextStyle(
                     color: tokens.textTertiary,
                     fontSize: 10.5,
@@ -3381,9 +3368,7 @@ class _QuickCommandOverlaySurfaceState
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 7),
               child: CupertinoSearchTextField(
                 controller: _searchController,
-                placeholder: isZh
-                    ? '搜索文件或文件夹…'
-                    : 'Search files or folders...',
+                placeholder: l10n.quickSearchFilesHint,
                 backgroundColor: tokens.surfaceSecondary,
                 style: TextStyle(color: tokens.textPrimary, fontSize: 12.5),
                 placeholderStyle: TextStyle(
@@ -3438,7 +3423,7 @@ class _QuickCommandOverlaySurfaceState
                               ),
                               const SizedBox(width: 2),
                               Text(
-                                isZh ? '上一级' : 'Up',
+                                l10n.quickNavigateUp,
                                 style: TextStyle(
                                   color: tokens.accent,
                                   fontSize: 11,

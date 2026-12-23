@@ -1268,7 +1268,6 @@ class _ConversationTile extends HookConsumerWidget {
     final isGeneratingTitle = ref
         .read(generatingTitleIdsProvider)
         .contains(conversation.id);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
 
     final items = <DesktopMenuItem<String>>[
       DesktopMenuItem(
@@ -1286,7 +1285,7 @@ class _ConversationTile extends HookConsumerWidget {
       DesktopMenuItem(
         value: 'ai_title',
         label: isGeneratingTitle
-            ? (isZh ? '正在生成标题…' : 'Generating title...')
+            ? l10n.generatingTitle
             : l10n.regenerateTitle,
         icon: CupertinoIcons.sparkles,
         enabled: !isGeneratingTitle,

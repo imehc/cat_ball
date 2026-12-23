@@ -58,6 +58,19 @@ class TextUtils {
     return '$tokens';
   }
 
+  /// 计算并格式化输出吞吐速率（如 `48.2 tok/s`、`142 tok/s`）；数据不足时返回 `null`
+  static String? formatTokensPerSecond({
+    required int outputTokens,
+    required int durationMs,
+  }) {
+    if (outputTokens <= 0 || durationMs <= 0) return null;
+    final tps = outputTokens / (durationMs / 1000.0);
+    if (!tps.isFinite || tps <= 0) return null;
+    return tps >= 100
+        ? '${tps.round()} tok/s'
+        : '${tps.toStringAsFixed(1)} tok/s';
+  }
+
   /// 将毫秒时长格式化为简洁文本（如 `850ms`、`4.2s`、`1m 12s`）
   static String formatDurationMs(int milliseconds) {
     if (milliseconds < 1000) return '${milliseconds}ms';

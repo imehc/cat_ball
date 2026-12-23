@@ -1299,12 +1299,31 @@ class _AssistantMessageTile extends HookConsumerWidget {
       }
     }
 
+    final estimatedOutputTokens = () {
+      if ((message.completionTokens ?? 0) > 0) {
+        return message.completionTokens!;
+      }
+      final thinkingJoined = blocks
+          .whereType<ThinkingBlock>()
+          .map((b) => b.text)
+          .join('\n');
+      return TextUtils.estimateTokens('$thinkingJoined\n$textContent');
+    }();
+    final tokensPerSec =
+        (message.latencyMs != null && message.latencyMs! > 0)
+        ? TextUtils.formatTokensPerSecond(
+            outputTokens: estimatedOutputTokens,
+            durationMs: message.latencyMs!,
+          )
+        : null;
+
     final metaParts = <String>[
       if (message.promptTokens != null || message.completionTokens != null)
         l10n.tokensUsage(
           TextUtils.formatCompactTokens(message.promptTokens ?? 0),
           TextUtils.formatCompactTokens(message.completionTokens ?? 0),
         ),
+      ?tokensPerSec,
       if (message.latencyMs != null && message.latencyMs! > 0)
         TextUtils.formatDurationMs(message.latencyMs!),
       if (message.status == 'cancelled') l10n.generationStopped,
@@ -1877,7 +1896,7 @@ _ToolActionPresentation _describeToolCall(
   BuildContext context,
   ToolCallBlock call,
 ) {
-  final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final l10n = context.l10n;
   Map<String, dynamic> args = const {};
   try {
     final decoded = jsonDecode(call.argumentsJson);
@@ -1916,89 +1935,89 @@ _ToolActionPresentation _describeToolCall(
   return switch (call.toolName) {
     'workspace_list_files' => _ToolActionPresentation(
       icon: CupertinoIcons.folder,
-      runningLabel: isZh ? '正在浏览目录' : 'Listing files',
-      doneLabel: isZh ? '浏览目录' : 'Listed files',
+      runningLabel: l10n.toolListFilesRunning,
+      doneLabel: l10n.toolListFilesDone,
       targetPreview: pickString(['relative_path', 'workspace_root']) ?? '.',
     ),
     'workspace_read_file' => _ToolActionPresentation(
       icon: CupertinoIcons.doc_text,
-      runningLabel: isZh ? '正在读取文件' : 'Reading file',
-      doneLabel: isZh ? '读取文件' : 'Read file',
+      runningLabel: l10n.toolReadFileRunning,
+      doneLabel: l10n.toolReadFileDone,
       targetPreview: pickString(['relative_path']),
     ),
     'workspace_search_files' => _ToolActionPresentation(
       icon: CupertinoIcons.search,
-      runningLabel: isZh ? '正在搜索代码' : 'Searching files',
-      doneLabel: isZh ? '搜索代码' : 'Searched files',
+      runningLabel: l10n.toolSearchFilesRunning,
+      doneLabel: l10n.toolSearchFilesDone,
       targetPreview: pickString(['query']),
     ),
     'workspace_write_file' => _ToolActionPresentation(
       icon: CupertinoIcons.pencil_ellipsis_rectangle,
-      runningLabel: isZh ? '正在写入文件' : 'Writing file',
-      doneLabel: isZh ? '写入文件' : 'Wrote file',
+      runningLabel: l10n.toolWriteFileRunning,
+      doneLabel: l10n.toolWriteFileDone,
       targetPreview: pickString(['relative_path']),
     ),
     'web_search' => _ToolActionPresentation(
       icon: CupertinoIcons.globe,
-      runningLabel: isZh ? '正在联网搜索' : 'Searching web',
-      doneLabel: isZh ? '联网搜索' : 'Searched web',
+      runningLabel: l10n.toolWebSearchRunning,
+      doneLabel: l10n.toolWebSearchDone,
       targetPreview: pickString(['query']),
     ),
     'fetch_webpage' => _ToolActionPresentation(
       icon: CupertinoIcons.link,
-      runningLabel: isZh ? '正在读取网页' : 'Fetching webpage',
-      doneLabel: isZh ? '读取网页' : 'Fetched webpage',
+      runningLabel: l10n.toolFetchWebpageRunning,
+      doneLabel: l10n.toolFetchWebpageDone,
       targetPreview: hostOrUrl(pickString(['url'])),
     ),
     'use_skill' => _ToolActionPresentation(
       icon: CupertinoIcons.sparkles,
-      runningLabel: isZh ? '正在加载技能' : 'Loading skill',
-      doneLabel: isZh ? '加载技能' : 'Loaded skill',
+      runningLabel: l10n.toolUseSkillRunning,
+      doneLabel: l10n.toolUseSkillDone,
       targetPreview: pickString(['name']),
     ),
     'list_skills' => _ToolActionPresentation(
       icon: CupertinoIcons.sparkles,
-      runningLabel: isZh ? '正在查看技能列表' : 'Listing skills',
-      doneLabel: isZh ? '查看技能列表' : 'Listed skills',
+      runningLabel: l10n.toolListSkillsRunning,
+      doneLabel: l10n.toolListSkillsDone,
     ),
     'create_skill' => _ToolActionPresentation(
       icon: CupertinoIcons.sparkles,
-      runningLabel: isZh ? '正在创建技能' : 'Creating skill',
-      doneLabel: isZh ? '创建技能' : 'Created skill',
+      runningLabel: l10n.toolCreateSkillRunning,
+      doneLabel: l10n.toolCreateSkillDone,
       targetPreview: pickString(['name']),
     ),
     'delete_skill' => _ToolActionPresentation(
       icon: CupertinoIcons.sparkles,
-      runningLabel: isZh ? '正在删除技能' : 'Deleting skill',
-      doneLabel: isZh ? '删除技能' : 'Deleted skill',
+      runningLabel: l10n.toolDeleteSkillRunning,
+      doneLabel: l10n.toolDeleteSkillDone,
       targetPreview: pickString(['name']),
     ),
     'search_skills_sh' => _ToolActionPresentation(
       icon: CupertinoIcons.search,
-      runningLabel: isZh ? '正在搜索社区技能' : 'Searching skills.sh',
-      doneLabel: isZh ? '搜索社区技能' : 'Searched skills.sh',
+      runningLabel: l10n.toolSearchSkillsRunning,
+      doneLabel: l10n.toolSearchSkillsDone,
       targetPreview: pickString(['query']),
     ),
     'install_skill_sh' => _ToolActionPresentation(
       icon: CupertinoIcons.cloud_download,
-      runningLabel: isZh ? '正在安装技能' : 'Installing skill',
-      doneLabel: isZh ? '安装技能' : 'Installed skill',
+      runningLabel: l10n.toolInstallSkillRunning,
+      doneLabel: l10n.toolInstallSkillDone,
       targetPreview: pickString(['skillId', 'source']),
     ),
     'list_mcp_servers' => _ToolActionPresentation(
       icon: CupertinoIcons.link,
-      runningLabel: isZh ? '正在查看 MCP 服务' : 'Listing MCP servers',
-      doneLabel: isZh ? '查看 MCP 服务' : 'Listed MCP servers',
+      runningLabel: l10n.toolListMcpRunning,
+      doneLabel: l10n.toolListMcpDone,
     ),
     'add_mcp_server' || 'connect_mcp_server' => _ToolActionPresentation(
       icon: CupertinoIcons.link,
-      runningLabel: isZh ? '正在连接 MCP 服务' : 'Connecting MCP',
-      doneLabel: isZh ? '连接 MCP 服务' : 'Connected MCP',
+      runningLabel: l10n.toolConnectMcpRunning,
+      doneLabel: l10n.toolConnectMcpDone,
       targetPreview: pickString(['name', 'url']),
     ),
     _ => _ToolActionPresentation(
       icon: CupertinoIcons.wrench_fill,
-      runningLabel: isZh ? '正在调用 ${call.toolName}' : 'Running ${call.toolName}',
+      runningLabel: l10n.toolGenericRunning(call.toolName),
       doneLabel: call.toolName,
       targetPreview: firstShortArg(),
     ),
@@ -2091,7 +2110,7 @@ class _ToolExecutionGroupCard extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = context.l10n;
 
     final completedCount = calls
         .where((c) => toolResults.containsKey(c.callId))
@@ -2133,17 +2152,12 @@ class _ToolExecutionGroupCard extends HookWidget {
       final activeDesc = _describeToolCall(context, activeRunningCall);
       final target = activeDesc.targetPreview;
       final suffix = target != null && target.isNotEmpty ? ' · $target' : '';
-      headerTitle = isZh
-          ? '${activeDesc.runningLabel} (${completedCount + 1}/${calls.length})$suffix'
-          : '${activeDesc.runningLabel} (${completedCount + 1}/${calls.length})$suffix';
+      headerTitle =
+          '${activeDesc.runningLabel} (${completedCount + 1}/${calls.length})$suffix';
     } else if (anyError) {
-      headerTitle = isZh
-          ? '已执行 ${calls.length} 个步骤（含失败）'
-          : 'Ran ${calls.length} steps (with errors)';
+      headerTitle = l10n.toolStepsWithErrors(calls.length);
     } else {
-      headerTitle = isZh
-          ? '已完成 ${calls.length} 个工具步骤'
-          : 'Completed ${calls.length} steps';
+      headerTitle = l10n.toolStepsCompleted(calls.length);
     }
 
     return Container(
@@ -2602,7 +2616,7 @@ class _ToolCallDetailBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final l10n = context.l10n;
     final isError = result?.isError ?? false;
     final diffSnap = result == null || isError
         ? null
@@ -2625,7 +2639,7 @@ class _ToolCallDetailBox extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${isZh ? '工具' : 'Tool'}: ${call.toolName}',
+          '${l10n.toolDetailLabel}: ${call.toolName}',
           style: TextStyle(
             color: tokens.textTertiary,
             fontSize: 11,

@@ -1414,8 +1414,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       model.contextWindow,
     );
 
-    // 若开启自动压缩且估算上下文用量达到上限 80%，先静默压缩早期对话
-    if (params.autoCompactContext) {
+    // 估算上下文用量达到上限 80% 时默认自动静默压缩早期对话（无需额外开关）
+    {
       final estimated = estimateConversationContextTokens(
         allMessages: rawMessages,
         parameters: params,
@@ -1499,10 +1499,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       }
     }
 
-    // 仅当模型具备推理能力或用户显式开启思考时传递 thinkingEffort
-    final effectiveEffort = model.supportsReasoning
-        ? params.thinkingEffort
-        : ThinkingEffort.off;
+    // 始终尊重用户在模型选择器中设置的思考强度
+    final effectiveEffort = params.thinkingEffort;
 
     final messageId = _uuid.v4();
     final startedAt = DateTime.now();
