@@ -348,5 +348,12 @@
   "queuedInterruptTooltip": "Interrupt current reply and send now",
   "queuedInterruptAction": "Send now",
   "queuedEditRecall": "Edit in composer",
-  "queuedRemove": "Remove from queue"
+  "queuedRemove": "Remove from queue",
+  "toolBadgeRead": "READ",
+  "toolBadgeWrite": "WRITE",
+  "toolBadgeCreate": "CREATE",
+  "toolBadgeEdit": "EDIT",
+  "toolBadgeList": "DIR",
+  "toolBadgeSearch": "SEARCH",
+  "toolReadLinesCount": "{count} lines"
 }

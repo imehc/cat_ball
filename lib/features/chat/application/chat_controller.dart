@@ -1730,104 +1730,128 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         stepThinkingStartedAt = null;
         stepThinkingDurationMs = null;
 
-        final stream = ref
-            .read(llmProtocolRegistryProvider)
-            .streamChat(
-              config: runtimeConfig,
-              request: request,
-              cancelToken: cancelToken,
-            );
-
-        await for (final event in stream) {
-          switch (event) {
-            case ThinkingDeltaEvent(:final delta, :final signature):
-              if (delta.isNotEmpty) {
-                stepThinkingStartedAt ??= DateTime.now();
-                thinkingBuf.write(delta);
-                stepThinkingBuf.write(delta);
-              }
-              if (signature != null && signature.isNotEmpty) {
-                signatureBuf.write(signature);
-                stepSignatureBuf.write(signature);
-              }
-              draft = draft.copyWith(
-                thinkingStartedAt: stepThinkingStartedAt,
-                clearThinkingDurationMs: true,
-                isCurrentStepThinking: true,
-                thinkingText: thinkingBuf.toString(),
-                thinkingSignature: signatureBuf.isEmpty
-                    ? null
-                    : signatureBuf.toString(),
-                orderedBlocks: buildLiveOrderedBlocks(),
-              );
-              _setStreamingState(conversation.id, draft);
-
-            case ContentDeltaEvent(:final delta):
-              if (delta.isEmpty) continue;
-              final transitioned =
-                  stepThinkingStartedAt != null &&
-                  stepThinkingDurationMs == null;
-              if (transitioned) {
-                stepThinkingDurationMs = DateTime.now()
-                    .difference(stepThinkingStartedAt!)
-                    .inMilliseconds;
-              }
-              stepTextBuf.write(delta);
-              if (contentBuf.isNotEmpty && stepTextBuf.length == delta.length) {
-                contentBuf.write('\n\n');
-              }
-              contentBuf.write(delta);
-              draft = draft.copyWith(
-                thinkingDurationMs: stepThinkingDurationMs,
-                isCurrentStepThinking: false,
-                contentText: contentBuf.toString(),
-                orderedBlocks: buildLiveOrderedBlocks(),
-              );
-              _setStreamingState(
-                conversation.id,
-                draft,
-                immediate: transitioned,
-              );
-
-            case CitationEvent(:final title, :final url, :final snippet):
-              if (seenCitationUrls.add(url)) {
-                citations.add(
-                  CitationBlock(title: title, url: url, snippet: snippet),
+        // 若尚未收到任何有效流事件即遇到连接断开/重置（常见于复用半关闭长连接），自动静默重试一次
+        for (var attempt = 0; attempt < 2; attempt++) {
+          var receivedAnyPayload = false;
+          try {
+            final stream = ref
+                .read(llmProtocolRegistryProvider)
+                .streamChat(
+                  config: runtimeConfig,
+                  request: request,
+                  cancelToken: cancelToken,
                 );
-                draft = draft.copyWith(citations: List.unmodifiable(citations));
-                _setStreamingState(conversation.id, draft);
-              }
 
-            case UsageEvent(:final promptTokens, :final completionTokens):
-              draft = draft.copyWith(
-                promptTokens: promptTokens ?? draft.promptTokens,
-                completionTokens: completionTokens ?? draft.completionTokens,
-              );
+            await for (final event in stream) {
+              switch (event) {
+                case ThinkingDeltaEvent(:final delta, :final signature):
+                  receivedAnyPayload = true;
+                  if (delta.isNotEmpty) {
+                    stepThinkingStartedAt ??= DateTime.now();
+                    thinkingBuf.write(delta);
+                    stepThinkingBuf.write(delta);
+                  }
+                  if (signature != null && signature.isNotEmpty) {
+                    signatureBuf.write(signature);
+                    stepSignatureBuf.write(signature);
+                  }
+                  draft = draft.copyWith(
+                    thinkingStartedAt: stepThinkingStartedAt,
+                    clearThinkingDurationMs: true,
+                    isCurrentStepThinking: true,
+                    thinkingText: thinkingBuf.toString(),
+                    thinkingSignature: signatureBuf.isEmpty
+                        ? null
+                        : signatureBuf.toString(),
+                    orderedBlocks: buildLiveOrderedBlocks(),
+                  );
+                  _setStreamingState(conversation.id, draft);
 
-            case ToolCallDeltaEvent(
-              :final index,
-              :final id,
-              :final name,
-              :final argumentsDelta,
-            ):
-              if (stepThinkingStartedAt != null &&
-                  stepThinkingDurationMs == null) {
-                stepThinkingDurationMs = DateTime.now()
-                    .difference(stepThinkingStartedAt!)
-                    .inMilliseconds;
-              }
-              final acc = stepToolBuilders.putIfAbsent(
-                index,
-                () => _ToolCallAccumulator(),
-              );
-              if (id != null && id.isNotEmpty) acc.id = id;
-              if (name != null && name.isNotEmpty) acc.name = name;
-              if (argumentsDelta.isNotEmpty) {
-                acc.argumentsBuf.write(argumentsDelta);
-              }
+                case ContentDeltaEvent(:final delta):
+                  if (delta.isEmpty) continue;
+                  receivedAnyPayload = true;
+                  final transitioned =
+                      stepThinkingStartedAt != null &&
+                      stepThinkingDurationMs == null;
+                  if (transitioned) {
+                    stepThinkingDurationMs = DateTime.now()
+                        .difference(stepThinkingStartedAt!)
+                        .inMilliseconds;
+                  }
+                  stepTextBuf.write(delta);
+                  if (contentBuf.isNotEmpty &&
+                      stepTextBuf.length == delta.length) {
+                    contentBuf.write('\n\n');
+                  }
+                  contentBuf.write(delta);
+                  draft = draft.copyWith(
+                    thinkingDurationMs: stepThinkingDurationMs,
+                    isCurrentStepThinking: false,
+                    contentText: contentBuf.toString(),
+                    orderedBlocks: buildLiveOrderedBlocks(),
+                  );
+                  _setStreamingState(
+                    conversation.id,
+                    draft,
+                    immediate: transitioned,
+                  );
 
-            case DoneEvent():
-              break;
+                case CitationEvent(:final title, :final url, :final snippet):
+                  if (seenCitationUrls.add(url)) {
+                    citations.add(
+                      CitationBlock(title: title, url: url, snippet: snippet),
+                    );
+                    draft = draft.copyWith(
+                      citations: List.unmodifiable(citations),
+                    );
+                    _setStreamingState(conversation.id, draft);
+                  }
+
+                case UsageEvent(:final promptTokens, :final completionTokens):
+                  draft = draft.copyWith(
+                    promptTokens: promptTokens ?? draft.promptTokens,
+                    completionTokens:
+                        completionTokens ?? draft.completionTokens,
+                  );
+
+                case ToolCallDeltaEvent(
+                  :final index,
+                  :final id,
+                  :final name,
+                  :final argumentsDelta,
+                ):
+                  receivedAnyPayload = true;
+                  if (stepThinkingStartedAt != null &&
+                      stepThinkingDurationMs == null) {
+                    stepThinkingDurationMs = DateTime.now()
+                        .difference(stepThinkingStartedAt!)
+                        .inMilliseconds;
+                  }
+                  final acc = stepToolBuilders.putIfAbsent(
+                    index,
+                    () => _ToolCallAccumulator(),
+                  );
+                  if (id != null && id.isNotEmpty) acc.id = id;
+                  if (name != null && name.isNotEmpty) acc.name = name;
+                  if (argumentsDelta.isNotEmpty) {
+                    acc.argumentsBuf.write(argumentsDelta);
+                  }
+
+                case DoneEvent():
+                  break;
+              }
+            }
+            break;
+          } on LlmException catch (err) {
+            if (attempt == 0 &&
+                !receivedAnyPayload &&
+                !cancelToken.isCancelled &&
+                err.kind == LlmErrorKind.network) {
+              AppLogger.warning('流式首包前连接波动，自动重试一次: ${err.rawDetail ?? err.message}');
+              await Future<void>.delayed(const Duration(milliseconds: 300));
+              continue;
+            }
+            rethrow;
           }
         }
 

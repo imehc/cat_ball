@@ -1,22 +1,25 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 import '../logging/app_logger.dart';
 
 /// 统一的 `Dio` HTTP 客户端构造工厂
 ///
-/// 针对大模型流式响应（SSE / NDJSON）配置了合理的连接与读取超时时间，
+/// 针对大模型流式响应（SSE / NDJSON）配置了合理的连接、空闲与读取超时时间，
+/// 避免默认 3 秒 `idleTimeout` 在多步工具调用或长流式生成期间提前断开连接，
 /// 并在读取错误流（当 `ResponseType.stream` 接口返回 4xx/5xx 时）提供响应体文本解包工具。
 class DioFactory {
   DioFactory._();
 
   /// 创建面向大模型接口的默认 [Dio] 实例
   static Dio create({
-    Duration connectTimeout = const Duration(seconds: 20),
-    Duration sendTimeout = const Duration(seconds: 60),
-    // 推理模型在首字输出前可能思考较长时间，接收超时需足够宽松
-    Duration receiveTimeout = const Duration(minutes: 5),
+    Duration connectTimeout = const Duration(seconds: 30),
+    Duration sendTimeout = const Duration(minutes: 2),
+    // 推理模型在首字输出或工具衔接期间可能停顿较长，接收超时放宽至 10 分钟
+    Duration receiveTimeout = const Duration(minutes: 10),
   }) {
     final dio = Dio(
       BaseOptions(
@@ -27,6 +30,15 @@ class DioFactory {
         validateStatus: (status) =>
             status != null && status >= 200 && status < 300,
       ),
+    );
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.connectionTimeout = connectTimeout;
+        // Dio 默认仅 3 秒 idleTimeout，极易在长对话/代理环境下触发半关闭断流；放宽至 60 秒
+        client.idleTimeout = const Duration(seconds: 60);
+        return client;
+      },
     );
     return dio;
   }

@@ -116,7 +116,6 @@ class OllamaAdapter extends LlmProtocolAdapter {
         data: buildRequestBody(request),
         options: Options(
           headers: {
-            'Accept-Encoding': 'identity',
             'Cache-Control': 'no-cache',
             ..._buildHeaders(config),
           },

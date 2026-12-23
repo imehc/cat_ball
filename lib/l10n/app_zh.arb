@@ -348,5 +348,12 @@
   "queuedInterruptTooltip": "立即中止当前生成并发送此消息",
   "queuedInterruptAction": "立即插队",
   "queuedEditRecall": "撤回到输入框编辑",
-  "queuedRemove": "取消发送"
+  "queuedRemove": "取消发送",
+  "toolBadgeRead": "读文件",
+  "toolBadgeWrite": "写文件",
+  "toolBadgeCreate": "新建文件",
+  "toolBadgeEdit": "修改文件",
+  "toolBadgeList": "目录",
+  "toolBadgeSearch": "搜索",
+  "toolReadLinesCount": "{count} 行"
 }

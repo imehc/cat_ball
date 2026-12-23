@@ -177,7 +177,6 @@ class GeminiAdapter extends LlmProtocolAdapter {
         options: Options(
           headers: {
             'Accept': 'text/event-stream',
-            'Accept-Encoding': 'identity',
             'Cache-Control': 'no-cache',
             ..._buildHeaders(config),
           },

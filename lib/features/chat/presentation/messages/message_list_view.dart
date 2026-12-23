@@ -1877,31 +1877,91 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
   }
 }
 
-/// 将底层工具名和 JSON 参数解析为面向用户的 ChatGPT / WorkBuddy 风格可读动作描述
+/// 将底层工具名和 JSON 参数解析为面向用户的 ChatGPT / WorkBuddy 风格可读动作描述（含清晰的读/写/新建文件彩色标签）
 class _ToolActionPresentation {
   const _ToolActionPresentation({
     required this.icon,
     required this.runningLabel,
     required this.doneLabel,
     this.targetPreview,
+    this.badgeLabel,
+    this.badgeColor,
+    this.metaHint,
   });
 
   final IconData icon;
   final String runningLabel;
   final String doneLabel;
   final String? targetPreview;
+  final String? badgeLabel;
+  final Color? badgeColor;
+  final String? metaHint;
+}
+
+/// 醒目的文件读写操作彩色胶囊标签（清晰区分 读文件 / 修改文件 / 新建文件 / 目录 / 搜索）
+class _ToolOperationBadge extends StatelessWidget {
+  const _ToolOperationBadge({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: context.isDark ? 0.18 : 0.12),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: color.withValues(alpha: context.isDark ? 0.36 : 0.28),
+          width: 0.7,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
 }
 
 _ToolActionPresentation _describeToolCall(
   BuildContext context,
-  ToolCallBlock call,
-) {
+  ToolCallBlock call, {
+  ToolResultBlock? result,
+}) {
   final l10n = context.l10n;
+  final isDark = context.isDark;
+  final readColor = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+  final editColor = isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+  final createColor = isDark
+      ? const Color(0xFF4ADE80)
+      : const Color(0xFF15803D);
+  final searchColor = isDark
+      ? const Color(0xFFA78BFA)
+      : const Color(0xFF7C3AED);
+
   Map<String, dynamic> args = const {};
   try {
     final decoded = jsonDecode(call.argumentsJson);
     if (decoded is Map<String, dynamic>) args = decoded;
   } catch (_) {}
+
+  Map<String, dynamic>? parsedResult;
+  if (result != null && !result.isError && result.content.trim().startsWith('{')) {
+    try {
+      final decoded = jsonDecode(result.content);
+      if (decoded is Map<String, dynamic>) parsedResult = decoded;
+    } catch (_) {}
+  }
 
   String? pickString(List<String> keys) {
     for (final k in keys) {
@@ -1932,30 +1992,61 @@ _ToolActionPresentation _describeToolCall(
     return TextUtils.truncate(raw, 42);
   }
 
+  String? readFileMeta() {
+    final start = (parsedResult?['start_line'] as num?)?.toInt() ??
+        (args['start_line'] as num?)?.toInt();
+    final end = (parsedResult?['end_line'] as num?)?.toInt();
+    final total = (parsedResult?['total_lines'] as num?)?.toInt();
+    if (start != null && end != null && (start > 1 || (total != null && end < total))) {
+      return 'L$start–$end';
+    }
+    if (total != null && total > 0) {
+      return l10n.toolReadLinesCount(total);
+    }
+    return null;
+  }
+
+  final writeExistedBefore = parsedResult?['existed_before'] as bool?;
+
   return switch (call.toolName) {
     'workspace_list_files' => _ToolActionPresentation(
       icon: CupertinoIcons.folder,
       runningLabel: l10n.toolListFilesRunning,
       doneLabel: l10n.toolListFilesDone,
       targetPreview: pickString(['relative_path', 'workspace_root']) ?? '.',
+      badgeLabel: l10n.toolBadgeList,
+      badgeColor: readColor,
     ),
     'workspace_read_file' => _ToolActionPresentation(
       icon: CupertinoIcons.doc_text,
       runningLabel: l10n.toolReadFileRunning,
       doneLabel: l10n.toolReadFileDone,
       targetPreview: pickString(['relative_path']),
+      badgeLabel: l10n.toolBadgeRead,
+      badgeColor: readColor,
+      metaHint: readFileMeta(),
     ),
     'workspace_search_files' => _ToolActionPresentation(
       icon: CupertinoIcons.search,
       runningLabel: l10n.toolSearchFilesRunning,
       doneLabel: l10n.toolSearchFilesDone,
       targetPreview: pickString(['query']),
+      badgeLabel: l10n.toolBadgeSearch,
+      badgeColor: searchColor,
     ),
     'workspace_write_file' => _ToolActionPresentation(
-      icon: CupertinoIcons.pencil_ellipsis_rectangle,
+      icon: writeExistedBefore == false
+          ? CupertinoIcons.doc_append
+          : CupertinoIcons.pencil_ellipsis_rectangle,
       runningLabel: l10n.toolWriteFileRunning,
       doneLabel: l10n.toolWriteFileDone,
       targetPreview: pickString(['relative_path']),
+      badgeLabel: writeExistedBefore == null
+          ? l10n.toolBadgeWrite
+          : writeExistedBefore
+          ? l10n.toolBadgeEdit
+          : l10n.toolBadgeCreate,
+      badgeColor: writeExistedBefore == false ? createColor : editColor,
     ),
     'web_search' => _ToolActionPresentation(
       icon: CupertinoIcons.globe,
@@ -2289,7 +2380,7 @@ class _ToolStepTimelineRow extends HookWidget {
     final tokens = context.tokens;
     final isRunning = result == null;
     final isError = result?.isError ?? false;
-    final desc = _describeToolCall(context, call);
+    final desc = _describeToolCall(context, call, result: result);
     final diffSnap = useMemoized(
       () => result == null || isError
           ? null
@@ -2364,43 +2455,71 @@ class _ToolStepTimelineRow extends HookWidget {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              desc.icon,
-                              size: 12.5,
-                              color: isError
-                                  ? tokens.danger
-                                  : isRunning && startedAt != null
-                                  ? tokens.accent
-                                  : tokens.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              isRunning && startedAt != null
-                                  ? desc.runningLabel
-                                  : desc.doneLabel,
-                              style: TextStyle(
-                                color: tokens.textPrimary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
+                            if (desc.badgeLabel != null &&
+                                desc.badgeColor != null) ...[
+                              _ToolOperationBadge(
+                                label: desc.badgeLabel!,
+                                color: isError
+                                    ? tokens.danger
+                                    : desc.badgeColor!,
                               ),
-                            ),
+                              const SizedBox(width: 6),
+                            ] else ...[
+                              Icon(
+                                desc.icon,
+                                size: 12.5,
+                                color: isError
+                                    ? tokens.danger
+                                    : isRunning && startedAt != null
+                                    ? tokens.accent
+                                    : tokens.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                isRunning && startedAt != null
+                                    ? desc.runningLabel
+                                    : desc.doneLabel,
+                                style: TextStyle(
+                                  color: tokens.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                             if (desc.targetPreview != null &&
                                 desc.targetPreview!.isNotEmpty) ...[
-                              const SizedBox(width: 6),
+                              if (desc.badgeLabel == null)
+                                const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   desc.targetPreview!,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: tokens.textTertiary,
+                                    color: desc.badgeLabel != null
+                                        ? tokens.textPrimary
+                                        : tokens.textTertiary,
                                     fontSize: 11.5,
                                     fontFamily: 'monospace',
+                                    fontWeight: desc.badgeLabel != null
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
                                   ),
                                 ),
                               ),
                             ] else
                               const Spacer(),
+                            if (desc.metaHint != null) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                desc.metaHint!,
+                                style: TextStyle(
+                                  color: tokens.textTertiary,
+                                  fontSize: 11,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ],
                             if (diffSnap != null) ...[
                               const SizedBox(width: 6),
                               DiffStatsBadge(
@@ -2460,7 +2579,7 @@ class _ToolCallCard extends HookWidget {
     final tokens = context.tokens;
     final isRunning = result == null;
     final isError = result?.isError ?? false;
-    final desc = _describeToolCall(context, call);
+    final desc = _describeToolCall(context, call, result: result);
     final diffSnap = useMemoized(
       () => result == null || isError
           ? null
@@ -2522,20 +2641,27 @@ class _ToolCallCard extends HookWidget {
                         color: isError ? tokens.danger : tokens.accent,
                       ),
                     const SizedBox(width: 8),
-                    Icon(
-                      desc.icon,
-                      size: 13.5,
-                      color: isError ? tokens.danger : tokens.textSecondary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isRunning ? desc.runningLabel : desc.doneLabel,
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                    if (desc.badgeLabel != null && desc.badgeColor != null) ...[
+                      _ToolOperationBadge(
+                        label: desc.badgeLabel!,
+                        color: isError ? tokens.danger : desc.badgeColor!,
                       ),
-                    ),
+                    ] else ...[
+                      Icon(
+                        desc.icon,
+                        size: 13.5,
+                        color: isError ? tokens.danger : tokens.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        isRunning ? desc.runningLabel : desc.doneLabel,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                     if (desc.targetPreview != null &&
                         desc.targetPreview!.isNotEmpty) ...[
                       const SizedBox(width: 7),
@@ -2554,15 +2680,27 @@ class _ToolCallCard extends HookWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: tokens.textSecondary,
+                              color: tokens.textPrimary,
                               fontSize: 11.5,
                               fontFamily: 'monospace',
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
                       ),
                     ] else
                       const Spacer(),
+                    if (desc.metaHint != null) ...[
+                      const SizedBox(width: 7),
+                      Text(
+                        desc.metaHint!,
+                        style: TextStyle(
+                          color: tokens.textTertiary,
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
                     if (diffSnap != null) ...[
                       const SizedBox(width: 8),
                       DiffStatsBadge(
