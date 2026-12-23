@@ -10,6 +10,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/network/llm_exception.dart';
+import '../../../core/storage/folder_bookmark_service.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
@@ -1364,16 +1365,89 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     return true;
   }
 
-  /// 核心流式推理管线（支持自动压缩上下文、响应模式、显式 Skill、工作区目录工具与内联权限审批）
+  /// 续写当前会话末尾未完成（已停止或中途出错）的 AI 回复（原地无缝续写，不产生多余的“继续”用户气泡）
+  Future<void> continueLastAssistantMessage(String conversationId) async {
+    if (isStreaming(conversationId)) return;
+
+    final db = ref.read(appDatabaseProvider);
+    var conversation = await db.conversationDao.getConversationById(
+      conversationId,
+    );
+    if (conversation == null) return;
+
+    final allMessages = await db.messageDao.getMessagesByConversation(
+      conversationId,
+    );
+    if (allMessages.isEmpty) return;
+
+    final params = ConversationParameters.fromJsonString(
+      conversation.parametersJson,
+    );
+    final materialized = params.branchState.materializeLinearParents(
+      allMessages,
+    );
+    final activePath = ConversationBranchTree.resolveActivePath(
+      allMessages: allMessages,
+      branchState: materialized,
+    );
+    if (activePath.isEmpty) return;
+
+    final lastMsg = activePath.last.message;
+    if (lastMsg.role != 'assistant' ||
+        (lastMsg.status != 'cancelled' && lastMsg.status != 'error')) {
+      return;
+    }
+
+    final existingBlocks = decodeMessageBlocks(
+      lastMsg.blocksJson,
+    ).where((b) => b is! ErrorBlock).toList();
+    final hasPartialContent = existingBlocks.any(
+      (b) =>
+          (b is TextBlock && b.text.trim().isNotEmpty) ||
+          (b is ThinkingBlock && b.text.trim().isNotEmpty) ||
+          b is ToolCallBlock,
+    );
+
+    if (!hasPartialContent) {
+      await regenerateMessage(lastMsg);
+      return;
+    }
+
+    final model = await resolveActiveModel(conversation: conversation);
+    if (model == null) {
+      throw const LlmException(
+        kind: LlmErrorKind.unsupported,
+        message: '未找到可用模型，请检查服务商设置',
+      );
+    }
+
+    final parentId = ConversationBranchTree.resolveParentId(
+      allMessages: allMessages,
+      branchState: materialized,
+      messageId: lastMsg.id,
+    );
+    conversation = await _saveBranchState(conversation, materialized);
+
+    await _runStreamingInference(
+      conversation: conversation,
+      model: model,
+      parentMessageId: parentId,
+      resumeMessage: lastMsg,
+    );
+  }
+
+  /// 核心流式推理管线（支持自动压缩上下文、响应模式、显式 Skill、工作区目录工具、内联权限审批与中断续写）
   Future<bool> _runStreamingInference({
     required ConversationEntity conversation,
     required ModelConfigEntity model,
     String? parentMessageId,
+    MessageEntity? resumeMessage,
   }) {
     final future = _runStreamingInferenceBody(
       conversation: conversation,
       model: model,
       parentMessageId: parentMessageId,
+      resumeMessage: resumeMessage,
     );
     _activeInferences[conversation.id] = future;
     future.whenComplete(() {
@@ -1388,6 +1462,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     required ConversationEntity conversation,
     required ModelConfigEntity model,
     String? parentMessageId,
+    MessageEntity? resumeMessage,
   }) async {
     final db = ref.read(appDatabaseProvider);
     final provider = await db.providerDao.getProviderById(model.providerId);
@@ -1499,24 +1574,37 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       }
     }
 
+    // 续写模式：向模型附带已生成半截回复与隐式续写指令（兼容全部 5 种协议，且不向历史插入“继续”用户气泡）
+    final resumeBlocks = resumeMessage == null
+        ? const <MessageBlock>[]
+        : decodeMessageBlocks(
+            resumeMessage.blocksJson,
+          ).where((b) => b is! ErrorBlock).toList();
+    if (resumeMessage != null) {
+      final partialText = resumeBlocks
+          .whereType<TextBlock>()
+          .map((b) => b.text)
+          .join('\n\n')
+          .trim();
+      if (partialText.isNotEmpty) {
+        llmMessages.add(LlmMessageInput(role: 'assistant', text: partialText));
+      }
+      llmMessages.add(
+        const LlmMessageInput(
+          role: 'user',
+          text: '请紧接你上一条未完成的回复继续输出剩余内容，直接从中断处续写，不要重复已经输出的内容。',
+        ),
+      );
+    }
+
     // 始终尊重用户在模型选择器中设置的思考强度
     final effectiveEffort = params.thinkingEffort;
 
-    final messageId = _uuid.v4();
+    final messageId = resumeMessage?.id ?? _uuid.v4();
     final startedAt = DateTime.now();
     final cancelToken = CancelToken();
     _cancelTokens[conversation.id] = cancelToken;
     var effectiveParentMessageId = parentMessageId;
-
-    var draft = StreamingMessageState(
-      conversationId: conversation.id,
-      messageId: messageId,
-      modelId: model.modelId,
-      providerId: provider.id,
-      startedAt: startedAt,
-      parentMessageId: parentMessageId,
-    );
-    _setStreamingState(conversation.id, draft, immediate: true);
 
     final thinkingBuf = StringBuffer();
     final contentBuf = StringBuffer();
@@ -1535,6 +1623,58 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     DateTime? stepThinkingStartedAt;
     int? stepThinkingDurationMs;
     var totalThinkingMs = 0;
+
+    // 续写模式下预填充已有块，并将尾部 TextBlock 接入当前 stepTextBuf 实现无缝拼接
+    if (resumeMessage != null && resumeBlocks.isNotEmpty) {
+      for (final b in resumeBlocks) {
+        switch (b) {
+          case ThinkingBlock(:final text, :final durationMs, :final signature):
+            thinkingBuf.write(text);
+            if (signature != null) signatureBuf.write(signature);
+            if (durationMs != null) totalThinkingMs += durationMs;
+            committedBlocks.add(b);
+          case TextBlock(:final text):
+            if (contentBuf.isNotEmpty) contentBuf.write('\n\n');
+            contentBuf.write(text);
+            committedBlocks.add(b);
+          case ToolCallBlock():
+            allToolCalls.add(b);
+            committedBlocks.add(b);
+          case ToolResultBlock():
+            allToolResults.add(b);
+          case CitationBlock(:final url):
+            if (seenCitationUrls.add(url)) citations.add(b);
+          case AttachmentBlock() || SkillBlock() || ErrorBlock():
+            break;
+        }
+      }
+      if (committedBlocks.isNotEmpty && committedBlocks.last is TextBlock) {
+        final tail = committedBlocks.removeLast() as TextBlock;
+        stepTextBuf.write(tail.text);
+      }
+    }
+
+    var draft = StreamingMessageState(
+      conversationId: conversation.id,
+      messageId: messageId,
+      modelId: model.modelId,
+      providerId: provider.id,
+      startedAt: startedAt,
+      parentMessageId: parentMessageId,
+      thinkingText: thinkingBuf.toString(),
+      thinkingSignature: signatureBuf.isEmpty ? null : signatureBuf.toString(),
+      contentText: contentBuf.toString(),
+      orderedBlocks: List.unmodifiable([
+        ...committedBlocks,
+        if (stepTextBuf.isNotEmpty) TextBlock(text: stepTextBuf.toString()),
+      ]),
+      toolCalls: List.unmodifiable(allToolCalls),
+      toolResults: List.unmodifiable(allToolResults),
+      citations: List.unmodifiable(citations),
+      promptTokens: resumeMessage?.promptTokens,
+      completionTokens: resumeMessage?.completionTokens,
+    );
+    _setStreamingState(conversation.id, draft, immediate: true);
 
     List<MessageBlock> buildLiveOrderedBlocks() {
       return List.unmodifiable([
@@ -1589,9 +1729,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     ErrorBlock? errorBlock;
 
     try {
-      // 解析当前会话所属工作区的本地文件夹列表（桌面端支持关联多个本地目录）
+      // 解析当前会话所属工作区的本地文件夹列表（若会话未绑定特定工作区，兜底使用当前选中的工作区目录，并确保持久书签权限已激活）
       var workspaceDirs = const <String>[];
-      final workspaceId = conversation.folderName;
+      final workspaceId =
+          (conversation.folderName != null &&
+              conversation.folderName!.isNotEmpty)
+          ? conversation.folderName
+          : ref.read(activeWorkspaceIdProvider);
       if (workspaceId != null && workspaceId.isNotEmpty) {
         for (final ws in ref.read(workspacesProvider)) {
           if (ws.id == workspaceId && ws.hasDirectory) {
@@ -1600,18 +1744,23 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           }
         }
       }
+      if (workspaceDirs.isNotEmpty) {
+        await ref
+            .read(folderBookmarkServiceProvider)
+            .ensureAccessAll(workspaceDirs);
+      }
 
       String? workspacePromptSection;
       if (workspaceDirs.length == 1) {
         workspacePromptSection =
-            '当前工作区本地目录：${workspaceDirs.first}\n你可以使用 `workspace_list_files`、`workspace_read_file`、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑该目录中的文件。';
+            '当前工作区本地目录：${workspaceDirs.first}\n你可以使用 `workspace_list_files`（按层级返回目录与文件）、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑该目录中的文件。请高效定位并读取所需文件，获取到关键信息后立即给出清晰、完整的最终回答，避免重复调用相同工具。';
       } else if (workspaceDirs.length > 1) {
         final lines = [
           for (var i = 0; i < workspaceDirs.length; i++)
             '${i + 1}. ${workspaceDirs[i]}',
         ].join('\n');
         workspacePromptSection =
-            '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n你可以使用 `workspace_list_files`、`workspace_read_file`、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑这些目录中的文件；可通过可选参数 `workspace_root` 指定目标目录（完整路径或文件夹名），或直接传入位于任一关联目录内的绝对路径。';
+            '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n你可以使用 `workspace_list_files`、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑这些目录中的文件；可通过可选参数 `workspace_root` 指定目标目录（完整路径或文件夹名），或直接传入位于任一关联目录内的绝对路径。获取关键信息后请直接输出最终结论，避免重复调用相同工具。';
       }
 
       // 1. 组装系统提示词：原系统提示词 + 工作区目录 + 压缩历史摘要 + 响应模式指令 + 本轮已选技能正文 + 可用技能目录
@@ -1662,13 +1811,19 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           params.responseMode != ChatResponseMode.answerOnly;
       final enableNativeSearch = enableWebTools && model.supportsWebSearch;
 
-      // 2. 组装可用工具列表（仅回答模式禁用工具；计划模式过滤写入/变更类工具）
+      // 2. 组装可用工具列表（仅回答模式禁用工具；计划模式过滤写入/变更类工具；兼容旧库默认 supportsTools=false 的对话模型）
       final builtinToolsService = ref.read(builtinAgentToolsServiceProvider);
       var llmTools = const <LlmToolDefinition>[];
       var toolServerMap = const <String, McpServerConfig>{};
 
       Future<void> refreshAvailableTools() async {
-        if (!model.supportsTools ||
+        final lowerModelId = model.modelId.toLowerCase();
+        final isNonChatModel =
+            lowerModelId.contains('embedding') ||
+            lowerModelId.contains('whisper') ||
+            lowerModelId.contains('tts') ||
+            lowerModelId.contains('dall-e');
+        if (isNonChatModel ||
             params.responseMode == ChatResponseMode.answerOnly) {
           llmTools = const [];
           toolServerMap = const {};
@@ -1706,11 +1861,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
       await refreshAvailableTools();
 
-      // 3. 流式推理 + 内置/MCP 多步工具调用循环（最多 6 轮防止死循环）
+      // 3. 流式推理 + 内置/MCP 多步工具调用循环（最多 15 轮工具调用 + 最终总结步 + 重复调用熔断 + 空回复兜底总结）
       final workingMessages = List<LlmMessageInput>.from(llmMessages);
-      const maxToolSteps = 6;
+      const maxToolSteps = 16;
+      String? lastStepSignature;
+      var duplicateStepStreak = 0;
+      var forceFinalSynthesis = false;
 
       for (var step = 0; step < maxToolSteps; step++) {
+        final isFinalSynthesisStep =
+            forceFinalSynthesis || step == maxToolSteps - 1;
+        // 注意：当 workingMessages 已含 role=tool 历史时仍需保留 tools 定义，改用 toolChoice: 'none' 禁用继续调用工具以兼容 OpenAI/DeepSeek/Anthropic 规范
         final request = LlmChatRequest(
           modelId: model.modelId,
           messages: workingMessages,
@@ -1719,14 +1880,21 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           topP: params.topP,
           maxOutputTokens: params.maxOutputTokens ?? model.maxOutputTokens,
           thinkingEffort: effectiveEffort,
-          enableWebSearch: enableNativeSearch,
+          enableWebSearch: isFinalSynthesisStep ? false : enableNativeSearch,
           tools: llmTools,
+          toolChoice: (isFinalSynthesisStep && llmTools.isNotEmpty)
+              ? 'none'
+              : null,
         );
 
         final stepToolBuilders = <int, _ToolCallAccumulator>{};
+        var nextSyntheticToolIndex = 1000;
+        String? stepFinishReason;
         stepThinkingBuf = StringBuffer();
         stepSignatureBuf = StringBuffer();
-        stepTextBuf = StringBuffer();
+        if (step > 0 || resumeMessage == null) {
+          stepTextBuf = StringBuffer();
+        }
         stepThinkingStartedAt = null;
         stepThinkingDurationMs = null;
 
@@ -1827,8 +1995,18 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                         .difference(stepThinkingStartedAt!)
                         .inMilliseconds;
                   }
+                  // 兼容部分中转接口并行调用多个工具时省略 index（全落到 0）的情况：若遇到新 id 则分配独立槽位，防止 JSON 参数拼接损坏
+                  var targetIdx = index;
+                  final existing = stepToolBuilders[targetIdx];
+                  if (existing != null &&
+                      id != null &&
+                      id.isNotEmpty &&
+                      existing.id.isNotEmpty &&
+                      existing.id != id) {
+                    targetIdx = nextSyntheticToolIndex++;
+                  }
                   final acc = stepToolBuilders.putIfAbsent(
-                    index,
+                    targetIdx,
                     () => _ToolCallAccumulator(),
                   );
                   if (id != null && id.isNotEmpty) acc.id = id;
@@ -1837,7 +2015,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                     acc.argumentsBuf.write(argumentsDelta);
                   }
 
-                case DoneEvent():
+                case DoneEvent(:final finishReason):
+                  stepFinishReason = finishReason;
                   break;
               }
             }
@@ -1847,7 +2026,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                 !receivedAnyPayload &&
                 !cancelToken.isCancelled &&
                 err.kind == LlmErrorKind.network) {
-              AppLogger.warning('流式首包前连接波动，自动重试一次: ${err.rawDetail ?? err.message}');
+              AppLogger.warning(
+                '流式首包前连接波动，自动重试一次: ${err.rawDetail ?? err.message}',
+              );
               await Future<void>.delayed(const Duration(milliseconds: 300));
               continue;
             }
@@ -1855,8 +2036,28 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           }
         }
 
-        // 若本轮没有工具调用（或模型不支持工具），则推理结束
-        if (stepToolBuilders.isEmpty || llmTools.isEmpty) {
+        AppLogger.debug(
+          '[Agent] step=$step toolCalls=${stepToolBuilders.length} textLen=${stepTextBuf.length} thinkingLen=${stepThinkingBuf.length} finish=$stepFinishReason',
+        );
+
+        // 若本轮没有工具调用（或已处于强制总结步）：检查是否跑过工具却完全没输出正文，若是则补发一次最终总结请求兜底
+        if (stepToolBuilders.isEmpty ||
+            isFinalSynthesisStep ||
+            llmTools.isEmpty) {
+          if (!isFinalSynthesisStep &&
+              allToolCalls.isNotEmpty &&
+              stepTextBuf.isEmpty &&
+              contentBuf.isEmpty &&
+              !cancelToken.isCancelled) {
+            forceFinalSynthesis = true;
+            workingMessages.add(
+              const LlmMessageInput(
+                role: 'user',
+                text: '请基于上述已获取的工具与文件内容，直接给出清晰、完整的最终分析和回答。',
+              ),
+            );
+            continue;
+          }
           break;
         }
 
@@ -1877,8 +2078,34 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         }
         if (stepCalls.isEmpty) break;
 
+        // 重复工具调用熔断检测：若连续两轮发出完全相同的工具名与参数，跳出循环并强制输出总结，防止空转
+        final currentStepSignature = stepCalls
+            .map((c) => '${c.toolName}:${c.argumentsJson.trim()}')
+            .join('|');
+        if (currentStepSignature == lastStepSignature) {
+          duplicateStepStreak++;
+          if (duplicateStepStreak >= 1) {
+            AppLogger.warning(
+              '检测到重复工具调用，已触发熔断并转入最终总结: $currentStepSignature',
+            );
+            forceFinalSynthesis = true;
+            workingMessages.add(
+              const LlmMessageInput(
+                role: 'user',
+                text: '你已经获取了该工具的结果，请不要重复调用，直接基于已有信息给出完整回答与建议。',
+              ),
+            );
+            continue;
+          }
+        } else {
+          lastStepSignature = currentStepSignature;
+          duplicateStepStreak = 0;
+        }
+
         // 先将本轮工具调用之前产生的思考/正文文本固化在时间线前部，再追加工具调用块
         final stepTextForContext = stepTextBuf.toString();
+        final stepThinkingForContext = stepThinkingBuf.toString();
+        final stepSignatureForContext = stepSignatureBuf.toString();
         commitCurrentStepSegments();
         allToolCalls.addAll(stepCalls);
         committedBlocks.addAll(stepCalls);
@@ -1891,11 +2118,17 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         );
         _setStreamingState(conversation.id, draft, immediate: true);
 
-        // 将本轮 assistant 工具调用追加进上下文
+        // 将本轮 assistant 工具调用追加进上下文（同步保留 reasoning_content 与 thinkingSignature，兼容 DeepSeek / Claude 思考模式续写）
         workingMessages.add(
           LlmMessageInput(
             role: 'assistant',
             text: stepTextForContext,
+            thinkingText: stepThinkingForContext.isEmpty
+                ? null
+                : stepThinkingForContext,
+            thinkingSignature: stepSignatureForContext.isEmpty
+                ? null
+                : stepSignatureForContext,
             toolCalls: [
               for (final tc in stepCalls)
                 LlmToolCallInput(
@@ -2178,9 +2411,11 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       // 将最后一轮未固化的思考/正文块按顺序收尾
       commitCurrentStepSegments();
 
-      // 计算最终思考耗时与总延迟
+      // 计算最终思考耗时与总延迟（续写时累计耗时）
       final finishedAt = DateTime.now();
-      final totalLatencyMs = finishedAt.difference(startedAt).inMilliseconds;
+      final totalLatencyMs =
+          (resumeMessage?.latencyMs ?? 0) +
+          finishedAt.difference(startedAt).inMilliseconds;
       final finalThinkingMs = totalThinkingMs > 0 ? totalThinkingMs : null;
 
       // 保持时间线顺序组装落库块，并将每个 ToolResultBlock 紧随其对应的 ToolCallBlock 存储
@@ -2223,20 +2458,23 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             thinkingDurationMs: Value(finalThinkingMs),
             latencyMs: Value(totalLatencyMs),
             status: Value(finalStatus),
-            createdAt: Value(startedAt),
+            createdAt: Value(resumeMessage?.createdAt ?? startedAt),
           ),
         );
-        final latestConv =
-            await db.conversationDao.getConversationById(conversation.id) ??
-            conversation;
-        final latestParams = ConversationParameters.fromJsonString(
-          latestConv.parametersJson,
-        );
-        final updatedBranch = latestParams.branchState.attachMessage(
-          messageId: messageId,
-          parentId: effectiveParentMessageId,
-        );
-        await _saveBranchState(latestConv, updatedBranch);
+        if (resumeMessage == null ||
+            effectiveParentMessageId != parentMessageId) {
+          final latestConv =
+              await db.conversationDao.getConversationById(conversation.id) ??
+              conversation;
+          final latestParams = ConversationParameters.fromJsonString(
+            latestConv.parametersJson,
+          );
+          final updatedBranch = latestParams.branchState.attachMessage(
+            messageId: messageId,
+            parentId: effectiveParentMessageId,
+          );
+          await _saveBranchState(latestConv, updatedBranch);
+        }
       }
 
       // 清理内存流式态

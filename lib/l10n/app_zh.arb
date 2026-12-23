@@ -355,5 +355,15 @@
   "toolBadgeEdit": "修改文件",
   "toolBadgeList": "目录",
   "toolBadgeSearch": "搜索",
-  "toolReadLinesCount": "{count} 行"
+  "toolReadLinesCount": "{count} 行",
+  "continueGenerating": "继续",
+  "continueGeneratingTooltip": "继续生成未完成的回复",
+  "gitBranchesLabel": "Git 分支",
+  "gitBranchCopied": "已复制分支名：{branch}",
+  "streamingWaitingModel": "正在等待模型响应…",
+  "streamingAnalyzingTools": "已获取工具结果，正在分析并生成回复…",
+  "streamingStatusThinking": "思考中",
+  "streamingStatusRunningTool": "调用工具中",
+  "streamingStatusGenerating": "生成中",
+  "streamingStatusAnalyzing": "分析中"
 }

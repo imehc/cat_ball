@@ -20,12 +20,14 @@ import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../../shared/widgets/file_diff_preview.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
+import '../../../../shared/widgets/model_brand_icon.dart';
 import '../../../attachments/application/attachment_picker_service.dart';
 import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../../tools/domain/tool_configs.dart';
 import '../../application/chat_controller.dart';
 import '../../application/voice_and_export_service.dart';
+import '../../domain/conversation_branch.dart';
 import '../../domain/conversation_parameters.dart';
 import '../../domain/workspace.dart';
 import '../sidebar/conversation_sidebar.dart';
@@ -70,6 +72,7 @@ class ChatComposer extends HookConsumerWidget {
     final focusNode = useFocusNode();
     final plusButtonKey = useMemoized(GlobalKey.new);
     final folderButtonKey = useMemoized(GlobalKey.new);
+    final gitBranchButtonKey = useMemoized(GlobalKey.new);
     final permButtonKey = useMemoized(GlobalKey.new);
     final mcpButtonKey = useMemoized(GlobalKey.new);
     final contextRingKey = useMemoized(GlobalKey.new);
@@ -112,14 +115,18 @@ class ChatComposer extends HookConsumerWidget {
 
     final primaryDir = activeWorkspace?.directoryPath;
 
-    // 异步读取主目录所在 Git 分支名（直接读 .git/HEAD，极轻量无阻塞）
+    // 异步读取主目录所在 Git 分支名（先恢复 macOS 沙盒书签再直接读 .git/HEAD；授权刷新后自动重载）
     useEffect(() {
       if (!PlatformUtils.isDesktop || primaryDir == null || primaryDir.isEmpty) {
         gitBranch.value = null;
         return null;
       }
       var cancelled = false;
-      readGitBranchForDirectory(primaryDir).then((branch) {
+      Future<void>(() async {
+        await ref
+            .read(folderBookmarkServiceProvider)
+            .ensureAccess(primaryDir);
+        final branch = await readGitBranchForDirectory(primaryDir);
         if (!cancelled) {
           gitBranch.value = branch;
         }
@@ -127,7 +134,7 @@ class ChatComposer extends HookConsumerWidget {
       return () {
         cancelled = true;
       };
-    }, [primaryDir]);
+    }, [primaryDir, folderRefreshNonce.value]);
 
     final convId = activeConversation?.id;
     final pendingApproval = convId == null
@@ -287,6 +294,42 @@ class ChatComposer extends HookConsumerWidget {
         hasText.value ||
         pendingAttachments.isNotEmpty ||
         selectedSkills.isNotEmpty;
+
+    final lastActiveMessage = useMemoized(() {
+      if (convId == null || messages.isEmpty) return null;
+      final path = ConversationBranchTree.resolveActivePath(
+        allMessages: messages,
+        branchState: currentParams.branchState,
+      );
+      return path.isEmpty ? null : path.last.message;
+    }, [convId, messages, currentParams.branchState]);
+
+    // 末尾 AI 回复被手动停止或中途断流出错且当前输入框为空时，展示 ChatGPT 风格「继续」按钮
+    final canContinue =
+        !isStreaming &&
+        !canSend &&
+        convId != null &&
+        lastActiveMessage != null &&
+        lastActiveMessage.role == 'assistant' &&
+        (lastActiveMessage.status == 'cancelled' ||
+            lastActiveMessage.status == 'error');
+
+    Future<void> handleContinue() async {
+      if (convId == null) return;
+      try {
+        await ref
+            .read(chatControllerProvider.notifier)
+            .continueLastAssistantMessage(convId);
+      } on LlmException catch (err) {
+        if (context.mounted) {
+          GomaoToast.show(context, err.message, isError: true);
+        }
+      } catch (err) {
+        if (context.mounted) {
+          GomaoToast.show(context, '$err', isError: true);
+        }
+      }
+    }
 
     Future<void> saveParams(ConversationParameters next) {
       return ref
@@ -1705,12 +1748,18 @@ class ChatComposer extends HookConsumerWidget {
                     ),
                   ),
 
-                  // 右侧模型选择下拉按钮（桌面端直接弹出贴合锚点的下拉框）
+                  // 右侧模型选择下拉按钮（桌面端直接弹出贴合锚点的下拉框，展示对应厂商 SVG 图标）
                   if (onPickModel != null) ...[
                     const SizedBox(width: 2),
                     _CompactDropdownButton(
                       key: modelButtonKey,
                       icon: CupertinoIcons.sparkles,
+                      iconWidget: activeModel != null
+                          ? ModelBrandIcon(
+                              modelId: activeModel!.modelId,
+                              size: 14,
+                            )
+                          : null,
                       label: activeModel?.displayName ?? l10n.noModelSelected,
                       maxWidth: 168,
                       tooltip: l10n.selectModel,
@@ -1739,7 +1788,7 @@ class ChatComposer extends HookConsumerWidget {
                     ),
                   const SizedBox(width: 4),
 
-                  // 生成中且输入框为空时显示停止按钮；一旦输入新内容或添加附件，直接切换为发送按钮
+                  // 生成中且输入为空 -> 停止；末尾回复未完成且输入为空 -> 继续（ChatGPT 风格）；其余 -> 发送
                   if (isStreaming && !canSend)
                     DesktopTooltip(
                       message: l10n.stopGenerating,
@@ -1757,6 +1806,27 @@ class ChatComposer extends HookConsumerWidget {
                             CupertinoIcons.stop_fill,
                             size: 13,
                             color: CupertinoColors.white,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (canContinue)
+                    DesktopTooltip(
+                      message: l10n.continueGeneratingTooltip,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.all(7),
+                          minimumSize: const Size(32, 32),
+                          color: tokens.accent,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusPill,
+                          ),
+                          onPressed: handleContinue,
+                          child: Icon(
+                            CupertinoIcons.play_fill,
+                            size: 13.5,
+                            color: tokens.onAccent,
                           ),
                         ),
                       ),
@@ -1873,37 +1943,58 @@ class ChatComposer extends HookConsumerWidget {
                   if (gitBranch.value != null &&
                       gitBranch.value!.isNotEmpty) ...[
                     const SizedBox(width: 4),
-                    DesktopTooltip(
-                      message: gitBranch.value,
-                      child: Container(
-                        height: 28,
-                        constraints: const BoxConstraints(maxWidth: 156),
-                        padding: const EdgeInsets.symmetric(horizontal: 7),
-                        alignment: Alignment.center,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              CupertinoIcons.arrow_branch,
-                              size: 13,
-                              color: tokens.textTertiary,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                gitBranch.value!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tokens.textSecondary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                    _CompactDropdownButton(
+                      key: gitBranchButtonKey,
+                      icon: CupertinoIcons.arrow_branch,
+                      label: gitBranch.value!,
+                      maxWidth: 168,
+                      tooltip: '${l10n.gitBranchesLabel}: ${gitBranch.value!}',
+                      onTap: () async {
+                        final dir = primaryDir;
+                        if (dir == null || dir.isEmpty) return;
+                        final branches = await readLocalGitBranches(dir);
+                        final currentBranch = gitBranch.value;
+                        final displayBranches = branches.isNotEmpty
+                            ? branches
+                            : [?currentBranch];
+                        if (!context.mounted) return;
+                        final picked = await showDesktopPopupMenu<String>(
+                          context: context,
+                          anchorKey: gitBranchButtonKey,
+                          preferAbove: true,
+                          minWidth: 210,
+                          maxWidth: 300,
+                          items: [
+                            for (final b in displayBranches)
+                              DesktopMenuItem<String>(
+                                value: 'copy:$b',
+                                label: b,
+                                icon: CupertinoIcons.arrow_branch,
+                                isSelected: b == currentBranch,
                               ),
+                            DesktopMenuItem<String>(
+                              value: 'refresh',
+                              label: l10n.refresh,
+                              icon: CupertinoIcons.refresh,
+                              dividerBefore: displayBranches.isNotEmpty,
                             ),
                           ],
-                        ),
-                      ),
+                        );
+                        if (!context.mounted || picked == null) return;
+                        if (picked == 'refresh') {
+                          folderRefreshNonce.value++;
+                        } else if (picked.startsWith('copy:')) {
+                          final b = picked.substring(5);
+                          await Clipboard.setData(ClipboardData(text: b));
+                          if (context.mounted) {
+                            GomaoToast.show(
+                              context,
+                              l10n.gitBranchCopied(b),
+                              icon: CupertinoIcons.checkmark_alt,
+                            );
+                          }
+                        }
+                      },
                     ),
                   ],
                   const SizedBox(width: 4),
@@ -2724,6 +2815,7 @@ class _CompactDropdownButton extends StatefulWidget {
   const _CompactDropdownButton({
     super.key,
     required this.icon,
+    this.iconWidget,
     required this.label,
     required this.onTap,
     this.tintColor,
@@ -2732,6 +2824,7 @@ class _CompactDropdownButton extends StatefulWidget {
   });
 
   final IconData icon;
+  final Widget? iconWidget;
   final String label;
   final VoidCallback onTap;
   final Color? tintColor;
@@ -2773,7 +2866,7 @@ class _CompactDropdownButtonState extends State<_CompactDropdownButton> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(widget.icon, size: 13.5, color: fg),
+                widget.iconWidget ?? Icon(widget.icon, size: 13.5, color: fg),
                 const SizedBox(width: 4.5),
                 Flexible(
                   child: Text(

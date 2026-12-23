@@ -70,3 +70,5 @@ docs/
 .claude/skills/
 .agents/
 !skills-lock.json
+# Widget Preview related
+.widget_preview/

@@ -128,7 +128,10 @@ class OpenAiResponsesAdapter extends LlmProtocolAdapter {
           'effort': request.thinkingEffort.storageValue,
           'summary': 'auto',
         },
-      if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty) ...{
+        'tools': tools,
+        if (request.toolChoice != null) 'tool_choice': request.toolChoice,
+      },
       ...request.extraBody,
     };
   }

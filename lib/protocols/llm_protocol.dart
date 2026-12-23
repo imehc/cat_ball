@@ -224,6 +224,7 @@ class LlmChatRequest {
     this.thinkingEffort = ThinkingEffort.off,
     this.enableWebSearch = false,
     this.tools = const [],
+    this.toolChoice,
     this.extraBody = const {},
   });
 
@@ -236,6 +237,9 @@ class LlmChatRequest {
   final ThinkingEffort thinkingEffort;
   final bool enableWebSearch;
   final List<LlmToolDefinition> tools;
+
+  /// 工具调用策略（如 `'auto'`、`'none'`；为 `null` 时由服务端默认决定）
+  final String? toolChoice;
   final Map<String, dynamic> extraBody;
 }
 

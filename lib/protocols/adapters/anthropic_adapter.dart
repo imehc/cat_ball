@@ -97,7 +97,13 @@ class AnthropicAdapter extends LlmProtocolAdapter {
       if (budget == null && request.topP != null) 'top_p': request.topP,
       if (budget != null)
         'thinking': {'type': 'enabled', 'budget_tokens': budget},
-      if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty) ...{
+        'tools': tools,
+        if (request.toolChoice == 'none')
+          'tool_choice': {'type': 'none'}
+        else if (request.toolChoice == 'auto')
+          'tool_choice': {'type': 'auto'},
+      },
       ...request.extraBody,
     };
   }

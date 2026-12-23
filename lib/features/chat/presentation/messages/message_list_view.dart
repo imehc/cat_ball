@@ -17,6 +17,7 @@ import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../../shared/widgets/file_diff_preview.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
+import '../../../../shared/widgets/model_brand_icon.dart';
 import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../providers/application/provider_service.dart';
 import '../../../settings/domain/app_settings.dart';
@@ -1340,20 +1341,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: tokens.accentSoft,
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  CupertinoIcons.sparkles,
-                  size: 13,
-                  color: tokens.accent,
-                ),
-              ),
+              ModelBrandAvatar(modelId: message.modelId),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
@@ -1498,81 +1486,113 @@ class _StreamingAssistantTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
+    final l10n = context.l10n;
     final autoCollapse = ref.watch(appSettingsProvider).autoCollapseThinking;
+
+    final liveBlocks = streaming.orderedBlocks.isNotEmpty
+        ? streaming.orderedBlocks
+        : <MessageBlock>[
+            if (streaming.thinkingText.isNotEmpty)
+              ThinkingBlock(
+                text: streaming.thinkingText,
+                durationMs: streaming.thinkingDurationMs,
+                signature: streaming.thinkingSignature,
+              ),
+            ...streaming.toolCalls,
+            if (streaming.contentText.isNotEmpty)
+              TextBlock(text: streaming.contentText),
+          ];
+    final toolResultsMap = {
+      for (final tr in streaming.toolResults) tr.callId: tr,
+    };
+    final hasRunningTool = streaming.toolCalls.any(
+      (tc) => !toolResultsMap.containsKey(tc.callId),
+    );
+    final waitingAfterTools =
+        !hasRunningTool &&
+        !streaming.isThinkingActive &&
+        liveBlocks.isNotEmpty &&
+        (liveBlocks.last is ToolCallBlock ||
+            liveBlocks.last is ToolResultBlock);
+
+    final statusBadgeText = hasRunningTool
+        ? l10n.streamingStatusRunningTool
+        : streaming.isThinkingActive
+        ? l10n.streamingStatusThinking
+        : waitingAfterTools
+        ? l10n.streamingStatusAnalyzing
+        : l10n.streamingStatusGenerating;
+
+    final rendered = _buildChronologicalBlockWidgets(
+      blocks: liveBlocks,
+      toolResults: toolResultsMap,
+      toolStartedAt: streaming.toolCallStartedAt,
+      autoCollapseThinking: autoCollapse,
+      fallbackThinkingDurationMs: streaming.thinkingDurationMs,
+      isStreaming: true,
+      isLastThinkingActive: streaming.isThinkingActive,
+      activeThinkingStartedAt: streaming.thinkingStartedAt,
+      onStreamingContentGrow: onContentGrow,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: tokens.accentSoft,
-                borderRadius: BorderRadius.circular(7),
+            ModelBrandAvatar(modelId: streaming.modelId, isStreaming: true),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                streaming.modelId,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              alignment: Alignment.center,
-              child: const CupertinoActivityIndicator(radius: 6),
             ),
             const SizedBox(width: 8),
-            Text(
-              streaming.modelId,
-              style: TextStyle(
-                color: tokens.textSecondary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSecondary,
+                borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CupertinoActivityIndicator(radius: 5),
+                  const SizedBox(width: 5),
+                  Text(
+                    statusBadgeText,
+                    style: TextStyle(
+                      color: tokens.textTertiary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        ...() {
-          final liveBlocks = streaming.orderedBlocks.isNotEmpty
-              ? streaming.orderedBlocks
-              : <MessageBlock>[
-                  if (streaming.thinkingText.isNotEmpty)
-                    ThinkingBlock(
-                      text: streaming.thinkingText,
-                      durationMs: streaming.thinkingDurationMs,
-                      signature: streaming.thinkingSignature,
-                    ),
-                  ...streaming.toolCalls,
-                  if (streaming.contentText.isNotEmpty)
-                    TextBlock(text: streaming.contentText),
-                ];
-          final toolResultsMap = {
-            for (final tr in streaming.toolResults) tr.callId: tr,
-          };
-          final rendered = _buildChronologicalBlockWidgets(
-            blocks: liveBlocks,
-            toolResults: toolResultsMap,
-            toolStartedAt: streaming.toolCallStartedAt,
-            autoCollapseThinking: autoCollapse,
-            fallbackThinkingDurationMs: streaming.thinkingDurationMs,
-            isStreaming: true,
-            isLastThinkingActive: streaming.isThinkingActive,
-            activeThinkingStartedAt: streaming.thinkingStartedAt,
-            onStreamingContentGrow: onContentGrow,
-          );
-          if (rendered.isNotEmpty) return rendered;
-          return <Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CupertinoActivityIndicator(radius: 7),
-                  const SizedBox(width: 8),
-                  Text(
-                    '...',
-                    style: TextStyle(color: tokens.textTertiary, fontSize: 14),
-                  ),
-                ],
-              ),
+        ...rendered,
+        if (rendered.isEmpty)
+          _StreamingWaitingRow(
+            key: ValueKey('wait_init_${streaming.messageId}'),
+            label: l10n.streamingWaitingModel,
+          )
+        else if (waitingAfterTools)
+          _StreamingWaitingRow(
+            key: ValueKey(
+              'wait_tools_${streaming.messageId}_${streaming.toolResults.length}',
             ),
-          ];
-        }(),
+            label: l10n.streamingAnalyzingTools,
+          ),
         if (streaming.citations.isNotEmpty) ...[
           const SizedBox(height: 10),
           Wrap(
@@ -1584,6 +1604,61 @@ class _StreamingAssistantTile extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 首包等待或工具执行完等待模型继续推理时的轻量动态状态提示行（自带实时计时，避免页面“静止空白”错觉）
+class _StreamingWaitingRow extends HookWidget {
+  const _StreamingWaitingRow({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final startedAt = useMemoized(DateTime.now);
+    final elapsedMs = useState(0);
+
+    useEffect(() {
+      final timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        elapsedMs.value = DateTime.now().difference(startedAt).inMilliseconds;
+      });
+      return timer.cancel;
+    }, [startedAt]);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CupertinoActivityIndicator(radius: 6),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: tokens.textTertiary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (elapsedMs.value >= 400) ...[
+            const SizedBox(width: 8),
+            Text(
+              TextUtils.formatDurationMs(elapsedMs.value),
+              style: TextStyle(
+                color: tokens.textTertiary.withValues(alpha: 0.8),
+                fontSize: 11.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -1688,7 +1763,7 @@ List<Widget> _buildChronologicalBlockWidgets({
   return widgets;
 }
 
-/// 60fps 逐字流光 Markdown 渲染器（vsync 逐字平滑吐出 + 底部柔光呼吸流光条与光晕核心，兼顾酷炫动效与高帧率性能）
+/// 60fps 渐隐渐现逐字浮现 Markdown 渲染器（无额外多余光标/进度条，已落定行使用缓存 Markdown 渲染，当前活跃尾行每个新字按柔和透明度曲线平滑浮现）
 class _SmoothStreamingMarkdown extends StatefulWidget {
   const _SmoothStreamingMarkdown({
     super.key,
@@ -1704,24 +1779,18 @@ class _SmoothStreamingMarkdown extends StatefulWidget {
       _SmoothStreamingMarkdownState();
 }
 
-class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
-    with TickerProviderStateMixin {
-  late final AnimationController _auraCtrl;
+class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
+  static const double _fadeWindowChars = 6.0;
+
   Timer? _revealTimer;
   double _cursorPos = 0;
-  int _visibleLength = 0;
+  int _lastNotifiedLen = 0;
 
   @override
   void initState() {
     super.initState();
-    _auraCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat();
-
     if (widget.text.isNotEmpty) {
-      _visibleLength = _safeAdvance(widget.text, 0, 1);
-      _cursorPos = _visibleLength.toDouble();
+      _cursorPos = 1.0;
       _ensureRevealTimer();
     }
   }
@@ -1729,34 +1798,34 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
   @override
   void didUpdateWidget(covariant _SmoothStreamingMarkdown oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text.length < _visibleLength) {
-      _visibleLength = widget.text.length;
-      _cursorPos = _visibleLength.toDouble();
+    if (widget.text.length < _cursorPos) {
+      _cursorPos = widget.text.length.toDouble();
     }
     _ensureRevealTimer();
   }
 
-  /// 按 UTF-16 安全步进，避免截断 Emoji 或生僻汉字代理对
-  static int _safeAdvance(String source, int current, int step) {
-    var next = (current + step).clamp(0, source.length);
-    if (next > 0 && next < source.length) {
-      final prevUnit = source.codeUnitAt(next - 1);
+  /// 确保字符索引不会截断 UTF-16 代理对（Emoji / 生僻字）
+  static int _clampSafeIndex(String source, int index) {
+    var clamped = index.clamp(0, source.length);
+    if (clamped > 0 && clamped < source.length) {
+      final prevUnit = source.codeUnitAt(clamped - 1);
       if (prevUnit >= 0xD800 && prevUnit <= 0xDBFF) {
-        next++;
+        clamped++;
       }
     }
-    return next;
+    return clamped;
   }
 
   void _ensureRevealTimer() {
-    if (_visibleLength >= widget.text.length) {
+    // 游标需额外走完 _fadeWindowChars，保证末尾几个字也能平滑淡入至 100% 不透明
+    final targetCursor = widget.text.length + _fadeWindowChars;
+    if (_cursorPos >= targetCursor) {
       _revealTimer?.cancel();
       _revealTimer = null;
       return;
     }
     if (_revealTimer != null) return;
 
-    // 16ms (~60fps) 逐字平滑步进：常规每帧 1 字，极大积压时平滑小幅提速，彻底杜绝大段突跳
     _revealTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (!mounted) {
         _revealTimer?.cancel();
@@ -1764,35 +1833,32 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
         return;
       }
       final targetLen = widget.text.length;
-      final backlog = targetLen - _visibleLength;
-      if (backlog <= 0) {
+      final endCursor = targetLen + _fadeWindowChars;
+      if (_cursorPos >= endCursor) {
         _revealTimer?.cancel();
         _revealTimer = null;
         return;
       }
 
+      final backlog = (targetLen - _cursorPos).clamp(0.0, double.infinity);
       final double deltaPerFrame;
       if (backlog <= 24) {
-        deltaPerFrame = 0.85; // ~53 字/秒，清晰可见的逐字流出感
+        deltaPerFrame = 0.85;
       } else if (backlog <= 90) {
-        deltaPerFrame = 1.25; // ~78 字/秒，丝滑流畅
+        deltaPerFrame = 1.35;
       } else if (backlog <= 220) {
-        deltaPerFrame = 2.0; // ~125 字/秒，大段平稳追赶
+        deltaPerFrame = 2.2;
       } else {
-        deltaPerFrame = (backlog / 60).clamp(2.5, 8.0);
+        deltaPerFrame = (backlog / 55).clamp(2.8, 8.0);
       }
 
-      _cursorPos = math.min(targetLen.toDouble(), _cursorPos + deltaPerFrame);
-      final targetInt = _cursorPos.floor();
-      if (targetInt > _visibleLength) {
-        final nextLen = _safeAdvance(
-          widget.text,
-          _visibleLength,
-          targetInt - _visibleLength,
-        );
-        setState(() {
-          _visibleLength = nextLen;
-        });
+      setState(() {
+        _cursorPos = math.min(endCursor, _cursorPos + deltaPerFrame);
+      });
+
+      final currentVisible = _cursorPos.ceil().clamp(0, targetLen);
+      if (currentVisible > _lastNotifiedLen) {
+        _lastNotifiedLen = currentVisible;
         widget.onContentGrow?.call();
       }
     });
@@ -1801,77 +1867,163 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
   @override
   void dispose() {
     _revealTimer?.cancel();
-    _auraCtrl.dispose();
     super.dispose();
+  }
+
+  /// 判断当前可见文本是否正处于未闭合的 Markdown 代码围栏中
+  static bool _isInsideCodeFence(String text) {
+    final matches = RegExp(r'^\s*```', multiLine: true).allMatches(text);
+    return matches.length.isOdd;
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final slice = _visibleLength >= widget.text.length
-        ? widget.text
-        : widget.text.substring(0, _visibleLength);
+    final visibleEnd = _clampSafeIndex(widget.text, _cursorPos.ceil());
+    if (visibleEnd <= 0) return const SizedBox.shrink();
+
+    final visibleSlice = widget.text.substring(0, visibleEnd);
+
+    // 处于未闭合代码块中时直接交给 Markdown 渲染器，避免显示原始 ``` 标记
+    if (_isInsideCodeFence(visibleSlice)) {
+      return GomaoMarkdownBody(data: visibleSlice);
+    }
+
+    // 按最后一个换行切分：前面已结束的行用带 AST 缓存的 GomaoMarkdownBody 渲染，仅对当前活跃尾行做逐字渐显
+    final lastNewline = visibleSlice.lastIndexOf('\n');
+    final settledPrefix = lastNewline >= 0
+        ? visibleSlice.substring(0, lastNewline).trimRight()
+        : '';
+    final activeLineRaw = lastNewline >= 0
+        ? visibleSlice.substring(lastNewline + 1)
+        : visibleSlice;
+    final activeLineGlobalStart = lastNewline >= 0 ? lastNewline + 1 : 0;
+
+    // 表格行或包含复杂行内公式/链接语法的活跃行直接走 Markdown
+    final trimmedActive = activeLineRaw.trimLeft();
+    if (trimmedActive.startsWith('|') ||
+        trimmedActive.startsWith('```') ||
+        activeLineRaw.contains(r'$$') ||
+        activeLineRaw.contains(r'\(') ||
+        activeLineRaw.contains(r'\[')) {
+      return GomaoMarkdownBody(data: visibleSlice);
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        GomaoMarkdownBody(data: slice),
-        const SizedBox(height: 6),
-        // 底部极光流光呼吸指示器（比普通光标更现代、丝滑且不打断 Markdown 排版）
-        AnimatedBuilder(
-          animation: _auraCtrl,
-          builder: (_, _) {
-            final t = _auraCtrl.value;
-            final pulse = (math.sin(t * 2 * math.pi) + 1) / 2;
-            final shimmerX = -1.2 + t * 2.4;
-            final orbColor = tokens.accent;
-            final auroraSecondary = context.isDark
-                ? const Color(0xFF38BDF8)
-                : const Color(0xFF0EA5E9);
+        if (settledPrefix.isNotEmpty) ...[
+          GomaoMarkdownBody(data: settledPrefix),
+          if (activeLineRaw.isNotEmpty) const SizedBox(height: 6),
+        ],
+        if (activeLineRaw.isNotEmpty)
+          _buildFadingActiveLine(
+            tokens: tokens,
+            rawLine: activeLineRaw,
+            globalStart: activeLineGlobalStart,
+          ),
+      ],
+    );
+  }
 
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [auroraSecondary, orbColor],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: orbColor.withValues(alpha: 0.35 + pulse * 0.35),
-                        blurRadius: 6 + pulse * 6,
-                        spreadRadius: 0.5 + pulse * 1.5,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Container(
-                  width: 56,
-                  height: 3.5,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(4),
-                    gradient: LinearGradient(
-                      begin: Alignment(shimmerX - 0.8, 0),
-                      end: Alignment(shimmerX + 0.8, 0),
-                      colors: [
-                        orbColor.withValues(alpha: 0.12),
-                        auroraSecondary.withValues(alpha: 0.75),
-                        orbColor.withValues(alpha: 0.9),
-                        orbColor.withValues(alpha: 0.12),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
+  Widget _buildFadingActiveLine({
+    required AppTokens tokens,
+    required String rawLine,
+    required int globalStart,
+  }) {
+    var displayLine = rawLine;
+    var offsetAdjust = 0;
+    var style = TextStyle(
+      color: tokens.textPrimary,
+      fontSize: 15,
+      height: 1.65,
+    );
+    var isBullet = false;
+
+    // 匹配标题/无序列表排版样式，避免换行落入 Markdown 时出现字号跳变
+    final headingMatch = RegExp(r'^(#{1,3})\s+').firstMatch(rawLine);
+    if (headingMatch != null) {
+      final level = headingMatch.group(1)!.length;
+      offsetAdjust = headingMatch.end;
+      displayLine = rawLine.substring(offsetAdjust);
+      style = style.copyWith(
+        fontSize: level == 1
+            ? 21
+            : level == 2
+            ? 18.5
+            : 16.5,
+        fontWeight: level == 3 ? FontWeight.w600 : FontWeight.w700,
+        height: 1.35,
+      );
+    } else {
+      final bulletMatch = RegExp(r'^[-*]\s+').firstMatch(rawLine);
+      if (bulletMatch != null) {
+        isBullet = true;
+        offsetAdjust = bulletMatch.end;
+        displayLine = rawLine.substring(offsetAdjust);
+      }
+    }
+
+    if (displayLine.isEmpty) return const SizedBox.shrink();
+
+    final baseGlobal = globalStart + offsetAdjust;
+    final solidCutoffGlobal = _cursorPos - _fadeWindowChars;
+    final solidLocalEnd = _clampSafeIndex(
+      displayLine,
+      (solidCutoffGlobal - baseGlobal).floor(),
+    );
+
+    final spans = <InlineSpan>[];
+    if (solidLocalEnd > 0) {
+      spans.add(
+        TextSpan(
+          text: displayLine.substring(0, solidLocalEnd),
+          style: style,
         ),
+      );
+    }
+
+    // 仅对最前沿的渐显窗口内逐字使用 GPU Opacity 淡入（保持文字色值恒定，避免 Impeller 字形图集高频重建与溢出报错）
+    var idx = solidLocalEnd;
+    while (idx < displayLine.length) {
+      var nextIdx = idx + 1;
+      final unit = displayLine.codeUnitAt(idx);
+      if (unit >= 0xD800 && unit <= 0xDBFF && nextIdx < displayLine.length) {
+        nextIdx++;
+      }
+      final charGlobalPos = baseGlobal + idx;
+      final progress =
+          ((_cursorPos - charGlobalPos) / _fadeWindowChars).clamp(0.0, 1.0);
+      final easedAlpha = Curves.easeOut.transform(progress);
+      final ch = displayLine.substring(idx, nextIdx);
+      if (easedAlpha >= 0.98) {
+        spans.add(TextSpan(text: ch, style: style));
+      } else {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Opacity(
+              opacity: easedAlpha,
+              child: Text(ch, style: style),
+            ),
+          ),
+        );
+      }
+      idx = nextIdx;
+    }
+
+    final richText = Text.rich(TextSpan(children: spans));
+    if (!isBullet) return richText;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 6, right: 8, top: 1),
+          child: Text('•', style: style),
+        ),
+        Expanded(child: richText),
       ],
     );
   }

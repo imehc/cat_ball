@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -446,7 +447,7 @@ class BuiltinAgentToolsService {
               },
               'max_lines': {
                 'type': 'integer',
-                'description': 'Max lines to return (default 250).',
+                'description': 'Max lines to return (default 500, max 1200).',
               },
             },
             'required': ['relative_path'],
@@ -1224,6 +1225,13 @@ class BuiltinAgentToolsService {
     '.vscode',
     'Pods',
     '.gradle',
+    'ephemeral',
+    'DerivedData',
+    '.symlinks',
+    'xcuserdata',
+    '__pycache__',
+    '.venv',
+    'target',
   };
 
   /// 合并并去重单目录/多目录参数为规范化工作区根目录列表
@@ -1385,11 +1393,20 @@ class BuiltinAgentToolsService {
 
     final canonicalRoot = resolved.matchedRoot;
     final entries = <String>[];
-    const maxEntries = 200;
+    const maxEntries = 260;
 
-    Future<void> walk(Directory current, int depth) async {
-      if (depth > maxDepth || entries.length >= maxEntries) return;
-      final children = await current.list(followLinks: false).toList();
+    // 广度优先（BFS）列举目录，优先呈现根目录全部子文件夹（如 docs/、lib/）与顶层文件，避免被 android/ios 占满配额
+    final queue = Queue<({Directory dir, int depth})>()
+      ..add((dir: dir, depth: 1));
+    while (queue.isNotEmpty && entries.length < maxEntries) {
+      final item = queue.removeFirst();
+      if (item.depth > maxDepth) continue;
+      List<FileSystemEntity> children;
+      try {
+        children = await item.dir.list(followLinks: false).toList();
+      } catch (_) {
+        continue;
+      }
       children.sort((a, b) => a.path.compareTo(b.path));
       for (final entity in children) {
         if (entries.length >= maxEntries) break;
@@ -1398,14 +1415,15 @@ class BuiltinAgentToolsService {
         final relPath = p.relative(entity.path, from: canonicalRoot);
         if (entity is Directory) {
           entries.add('$relPath/');
-          await walk(entity, depth + 1);
+          if (item.depth < maxDepth) {
+            queue.add((dir: entity, depth: item.depth + 1));
+          }
         } else {
           entries.add(relPath);
         }
       }
     }
 
-    await walk(dir, 1);
     return BuiltinToolExecutionResult(
       content: jsonEncode({
         'workspace': canonicalRoot,
@@ -1459,9 +1477,9 @@ class BuiltinAgentToolsService {
       1,
       lines.isEmpty ? 1 : lines.length,
     );
-    final maxLines = ((args['max_lines'] as num?)?.toInt() ?? 250).clamp(
+    final maxLines = ((args['max_lines'] as num?)?.toInt() ?? 500).clamp(
       1,
-      600,
+      1200,
     );
     final endExclusive = (startLine - 1 + maxLines).clamp(0, lines.length);
     final buf = StringBuffer();
@@ -1524,6 +1542,7 @@ class BuiltinAgentToolsService {
 
     final lowerQuery = query.toLowerCase();
     final hits = <Map<String, dynamic>>[];
+    final fileNameHits = <String>[];
     const maxHits = 60;
     var scannedFiles = 0;
 
@@ -1539,24 +1558,37 @@ class BuiltinAgentToolsService {
         continue;
       }
 
-      Future<void> walk(Directory current) async {
-        if (hits.length >= maxHits || scannedFiles >= 400) return;
-        await for (final entity in current.list(followLinks: false)) {
-          if (hits.length >= maxHits || scannedFiles >= 400) break;
+      // 广度优先（BFS）扫描：同时匹配文件名/相对路径与文件内容，避免在深层平台目录里空转
+      final queue = Queue<Directory>()..add(dir);
+      while (queue.isNotEmpty && hits.length < maxHits && scannedFiles < 800) {
+        final current = queue.removeFirst();
+        List<FileSystemEntity> children;
+        try {
+          children = await current.list(followLinks: false).toList();
+        } catch (_) {
+          continue;
+        }
+        for (final entity in children) {
+          if (hits.length >= maxHits || scannedFiles >= 800) break;
           final name = p.basename(entity.path);
           if (entity is Directory) {
             if (_ignoredDirs.contains(name)) continue;
-            await walk(entity);
+            queue.add(entity);
           } else if (entity is File) {
             scannedFiles++;
+            final relFile = p.relative(entity.path, from: target.matchedRoot);
+            if (relFile.toLowerCase().contains(lowerQuery) &&
+                fileNameHits.length < 30) {
+              fileNameHits.add(
+                workspaceRoots.length > 1
+                    ? '${p.basename(target.matchedRoot)}/$relFile'
+                    : relFile,
+              );
+            }
             final stat = await entity.stat();
             if (stat.size > 512 * 1024) continue;
             try {
               final lines = await entity.readAsLines();
-              final relFile = p.relative(
-                entity.path,
-                from: target.matchedRoot,
-              );
               for (var i = 0; i < lines.length && hits.length < maxHits; i++) {
                 if (lines[i].toLowerCase().contains(lowerQuery)) {
                   hits.add({
@@ -1574,12 +1606,14 @@ class BuiltinAgentToolsService {
           }
         }
       }
-
-      await walk(dir);
     }
 
     return BuiltinToolExecutionResult(
-      content: jsonEncode({'query': query, 'matches': hits}),
+      content: jsonEncode({
+        'query': query,
+        if (fileNameHits.isNotEmpty) 'matching_files': fileNameHits,
+        'matches': hits,
+      }),
     );
   }
 

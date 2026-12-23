@@ -65,7 +65,7 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
       if (request.thinkingEffort != ThinkingEffort.off)
         'reasoning_effort': request.thinkingEffort.storageValue,
       if (request.enableWebSearch) 'web_search_options': <String, dynamic>{},
-      if (request.tools.isNotEmpty)
+      if (request.tools.isNotEmpty) ...{
         'tools': request.tools
             .map(
               (t) => {
@@ -78,6 +78,8 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
               },
             )
             .toList(),
+        if (request.toolChoice != null) 'tool_choice': request.toolChoice,
+      },
       ...request.extraBody,
     };
     return body;
@@ -96,6 +98,8 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
       return {
         'role': 'assistant',
         'content': msg.text.isEmpty ? null : msg.text,
+        if (msg.thinkingText != null && msg.thinkingText!.isNotEmpty)
+          'reasoning_content': msg.thinkingText,
         'tool_calls': msg.toolCalls
             .map(
               (tc) => {

@@ -151,54 +151,110 @@ class ChatWorkspace {
   }
 }
 
-/// 轻量读取本地目录所在 Git 仓库的当前分支名（直接解析 `.git/HEAD`，无需拉起子进程）
+/// 定位指定目录对应的 `.git` 元数据目录（支持普通仓库与 worktree/submodule，兼容 macOS 沙盒逐级容错）
+Future<Directory?> _resolveGitDir(String directoryPath) async {
+  final canonical = p.canonicalize(directoryPath.trim());
+  if (canonical.isEmpty) return null;
+
+  var current = Directory(canonical);
+  for (var depth = 0; depth < 8; depth++) {
+    try {
+      final dotGitPath = p.join(current.path, '.git');
+      final dotGitDir = Directory(dotGitPath);
+      if (await dotGitDir.exists()) {
+        return dotGitDir;
+      }
+      final dotGitFile = File(dotGitPath);
+      if (await dotGitFile.exists()) {
+        final pointer = (await dotGitFile.readAsString()).trim();
+        const prefix = 'gitdir:';
+        if (pointer.startsWith(prefix)) {
+          final target = pointer.substring(prefix.length).trim();
+          final resolved = p.isAbsolute(target)
+              ? target
+              : p.normalize(p.join(current.path, target));
+          final resolvedDir = Directory(resolved);
+          if (await resolvedDir.exists()) return resolvedDir;
+        }
+      }
+    } catch (_) {
+      // 沙盒中若无权限访问上级目录，安全终止向上回溯
+      if (depth > 0) break;
+      return null;
+    }
+
+    final parent = current.parent;
+    if (parent.path == current.path) break;
+    current = parent;
+  }
+  return null;
+}
+
+/// 轻量读取本地目录所在 Git 仓库的当前分支名（直接解析 `.git/HEAD`，无需拉起子进程，兼容沙盒）
 Future<String?> readGitBranchForDirectory(String? directoryPath) async {
   final trimmed = directoryPath?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
   try {
-    var current = Directory(trimmed);
-    if (!await current.exists()) return null;
+    final gitDir = await _resolveGitDir(trimmed);
+    if (gitDir == null) return null;
+    final headFile = File(p.join(gitDir.path, 'HEAD'));
+    if (!await headFile.exists()) return null;
 
-    for (var depth = 0; depth < 8; depth++) {
-      final dotGitPath = p.join(current.path, '.git');
-      File? headFile;
-      final dotGitDir = Directory(dotGitPath);
-      if (await dotGitDir.exists()) {
-        headFile = File(p.join(dotGitPath, 'HEAD'));
-      } else {
-        final dotGitFile = File(dotGitPath);
-        if (await dotGitFile.exists()) {
-          final pointer = (await dotGitFile.readAsString()).trim();
-          const prefix = 'gitdir:';
-          if (pointer.startsWith(prefix)) {
-            final target = pointer.substring(prefix.length).trim();
-            final resolved = p.isAbsolute(target)
-                ? target
-                : p.normalize(p.join(current.path, target));
-            headFile = File(p.join(resolved, 'HEAD'));
-          }
-        }
-      }
-
-      if (headFile != null && await headFile.exists()) {
-        final head = (await headFile.readAsString()).trim();
-        const refPrefix = 'ref: refs/heads/';
-        if (head.startsWith(refPrefix)) {
-          final branch = head.substring(refPrefix.length).trim();
-          return branch.isEmpty ? null : branch;
-        }
-        if (head.length >= 7) {
-          return head.substring(0, 7);
-        }
-        return null;
-      }
-
-      final parent = current.parent;
-      if (parent.path == current.path) break;
-      current = parent;
+    final head = (await headFile.readAsString()).trim();
+    const refPrefix = 'ref: refs/heads/';
+    if (head.startsWith(refPrefix)) {
+      final branch = head.substring(refPrefix.length).trim();
+      return branch.isEmpty ? null : branch;
+    }
+    if (head.length >= 7) {
+      return head.substring(0, 7);
     }
   } catch (_) {}
   return null;
+}
+
+/// 轻量读取本地 Git 仓库的全部分支名（直接解析 `.git/refs/heads` 与 `.git/packed-refs`，兼容沙盒）
+Future<List<String>> readLocalGitBranches(String? directoryPath) async {
+  final trimmed = directoryPath?.trim();
+  if (trimmed == null || trimmed.isEmpty) return const [];
+  try {
+    final gitDir = await _resolveGitDir(trimmed);
+    if (gitDir == null) return const [];
+
+    final branches = <String>{};
+    final headsDir = Directory(p.join(gitDir.path, 'refs', 'heads'));
+    if (await headsDir.exists()) {
+      await for (final entity in headsDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is File) {
+          final rel = p.relative(entity.path, from: headsDir.path);
+          final name = rel.replaceAll(r'\', '/').trim();
+          if (name.isNotEmpty) branches.add(name);
+        }
+      }
+    }
+
+    final packedRefs = File(p.join(gitDir.path, 'packed-refs'));
+    if (await packedRefs.exists()) {
+      final lines = await packedRefs.readAsLines();
+      for (final line in lines) {
+        final t = line.trim();
+        if (t.isEmpty || t.startsWith('#') || t.startsWith('^')) continue;
+        final parts = t.split(RegExp(r'\s+'));
+        if (parts.length >= 2 && parts[1].startsWith('refs/heads/')) {
+          final name = parts[1].substring('refs/heads/'.length).trim();
+          if (name.isNotEmpty) branches.add(name);
+        }
+      }
+    }
+
+    final sorted = branches.toList()..sort();
+    return sorted;
+  } catch (_) {
+    return const [];
+  }
 }
 
 /// 工作区列表状态管理（持久化于 SharedPreferences，关联 `conversations.folderName`）

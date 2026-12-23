@@ -11,6 +11,7 @@ import '../../../../core/utils/text_utils.dart';
 import '../../../../protocols/llm_protocol.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
+import '../../../../shared/widgets/model_brand_icon.dart';
 import '../../../providers/application/provider_service.dart';
 import '../../application/chat_controller.dart';
 import '../../application/conversation_providers.dart';
@@ -1489,12 +1490,9 @@ class _ModelPickerRowState extends State<_ModelPickerRow> {
           ),
           child: Row(
             children: [
-              Icon(
-                CupertinoIcons.sparkles,
-                size: 13.5,
-                color: widget.selected || highlighted
-                    ? tokens.accent
-                    : tokens.textTertiary,
+              ModelBrandIcon(
+                modelId: widget.model.modelId,
+                size: 15,
               ),
               const SizedBox(width: 8),
               Expanded(

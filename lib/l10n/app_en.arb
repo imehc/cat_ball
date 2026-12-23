@@ -355,5 +355,15 @@
   "toolBadgeEdit": "EDIT",
   "toolBadgeList": "DIR",
   "toolBadgeSearch": "SEARCH",
-  "toolReadLinesCount": "{count} lines"
+  "toolReadLinesCount": "{count} lines",
+  "continueGenerating": "Continue",
+  "continueGeneratingTooltip": "Continue generating incomplete response",
+  "gitBranchesLabel": "Git Branches",
+  "gitBranchCopied": "Copied branch: {branch}",
+  "streamingWaitingModel": "Waiting for model response...",
+  "streamingAnalyzingTools": "Analyzing tool results and composing reply...",
+  "streamingStatusThinking": "Thinking",
+  "streamingStatusRunningTool": "Running tool",
+  "streamingStatusGenerating": "Generating",
+  "streamingStatusAnalyzing": "Analyzing"
 }

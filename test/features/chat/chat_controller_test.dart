@@ -133,17 +133,24 @@ void main() {
     expect(blocks.whereType<TextBlock>().single.text, '这是最终回答');
   });
 
-  test('stopGeneration 主动取消流式生成并保留已输出内容落库', () async {
+  test('stopGeneration 主动取消流式生成并保留已输出内容落库，支持原地继续生成', () async {
     final gate = Completer<void>();
+    var callCount = 0;
     final adapter = _ScriptedAdapter((req, cancelToken) async* {
-      yield const ThinkingDeltaEvent('部分思考');
-      yield const ContentDeltaEvent('已经输出的前半段');
-      await gate.future;
-      if (cancelToken?.isCancelled ?? false) {
-        throw const LlmException(
-          kind: LlmErrorKind.cancelled,
-          message: '已取消生成',
-        );
+      callCount++;
+      if (callCount == 1) {
+        yield const ThinkingDeltaEvent('部分思考');
+        yield const ContentDeltaEvent('已经输出的前半段');
+        await gate.future;
+        if (cancelToken?.isCancelled ?? false) {
+          throw const LlmException(
+            kind: LlmErrorKind.cancelled,
+            message: '已取消生成',
+          );
+        }
+      } else {
+        yield const ContentDeltaEvent('——续写的后半段');
+        yield const DoneEvent(finishReason: 'stop');
       }
     });
 
@@ -170,6 +177,17 @@ void main() {
     expect(msgs.length, 2);
     expect(msgs[1].status, 'cancelled');
     expect(msgs[1].plainText, contains('已经输出的前半段'));
+
+    // 点击「继续」原地无缝续写未完成的 AI 回复，不插入额外“继续”用户气泡
+    await container
+        .read(chatControllerProvider.notifier)
+        .continueLastAssistantMessage(activeId);
+    final afterContinue = await db.messageDao.getMessagesByConversation(
+      activeId,
+    );
+    expect(afterContinue.length, 2);
+    expect(afterContinue[1].status, 'completed');
+    expect(afterContinue[1].plainText, contains('已经输出的前半段——续写的后半段'));
   });
 
   test('editAndResendUserMessage 与 regenerateMessage 完整保留历史版本分支并支持来回切换', () async {
