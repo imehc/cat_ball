@@ -656,23 +656,38 @@ class _UserMessageTile extends HookConsumerWidget {
     final attachments = blocks.whereType<AttachmentBlock>().toList();
     final text = blocks.whereType<TextBlock>().map((b) => b.text).join('\n');
     final editController = useTextEditingController(text: text);
+    final keptAttachmentIds = useState<List<String>>(
+      attachments.map((a) => a.attachmentId).toList(),
+    );
 
     useEffect(() {
       if (editing.value) {
         editController.text = text;
         editController.selection = TextSelection.collapsed(offset: text.length);
+        keptAttachmentIds.value = attachments
+            .map((a) => a.attachmentId)
+            .toList();
       }
       return null;
     }, [editing.value, message.id]);
 
+    final editingAttachments = [
+      for (final a in attachments)
+        if (keptAttachmentIds.value.contains(a.attachmentId)) a,
+    ];
+
     Future<void> handleSaveEdit() async {
       final next = editController.text.trim();
-      if (next.isEmpty) return;
+      if (next.isEmpty && editingAttachments.isEmpty) return;
       editing.value = false;
       try {
         await ref
             .read(chatControllerProvider.notifier)
-            .editAndResendUserMessage(message, next);
+            .editAndResendUserMessage(
+              message,
+              next,
+              keptAttachmentIds: keptAttachmentIds.value,
+            );
       } catch (e) {
         if (context.mounted) {
           GomaoToast.show(context, '$e', isError: true);
@@ -744,7 +759,10 @@ class _UserMessageTile extends HookConsumerWidget {
             children: [
               Flexible(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
+                  constraints: BoxConstraints(
+                    maxWidth: 640,
+                    minWidth: editing.value ? 360 : 0,
+                  ),
                   child: GestureDetector(
                     onLongPress: editing.value || !PlatformUtils.isMobile
                         ? null
@@ -765,57 +783,113 @@ class _UserMessageTile extends HookConsumerWidget {
                       ),
                       child: editing.value
                           ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                CupertinoTextField(
-                                  controller: editController,
-                                  autofocus: true,
-                                  minLines: 1,
-                                  maxLines: 6,
-                                  decoration: null,
-                                  style: TextStyle(
-                                    color: tokens.userBubbleText,
-                                    fontSize: 15,
+                                if (editingAttachments.length > 2) ...[
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final att in editingAttachments)
+                                        _EditAttachmentChip(
+                                          attachment: att,
+                                          onRemove: () {
+                                            keptAttachmentIds.value =
+                                                keptAttachmentIds.value
+                                                    .where(
+                                                      (id) =>
+                                                          id !=
+                                                          att.attachmentId,
+                                                    )
+                                                    .toList();
+                                          },
+                                        ),
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(height: 8),
+                                  const SizedBox(height: 6),
+                                ],
                                 Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      minimumSize: const Size(28, 28),
-                                      onPressed: () => editing.value = false,
-                                      child: Text(
-                                        l10n.cancel,
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    CupertinoButton(
-                                      color: tokens.accent,
-                                      borderRadius: BorderRadius.circular(
-                                        AppTokens.radiusSm,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 4,
-                                      ),
-                                      minimumSize: const Size(28, 28),
-                                      onPressed: handleSaveEdit,
-                                      child: Text(
-                                        l10n.save,
+                                    if (editingAttachments.isNotEmpty &&
+                                        editingAttachments.length <= 2) ...[
+                                      for (var i = 0;
+                                          i < editingAttachments.length;
+                                          i++) ...[
+                                        if (i > 0) const SizedBox(width: 5),
+                                        _EditAttachmentChip(
+                                          attachment: editingAttachments[i],
+                                          onRemove: () {
+                                            final removeId =
+                                                editingAttachments[i]
+                                                    .attachmentId;
+                                            keptAttachmentIds.value =
+                                                keptAttachmentIds.value
+                                                    .where(
+                                                      (id) => id != removeId,
+                                                    )
+                                                    .toList();
+                                          },
+                                        ),
+                                      ],
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Expanded(
+                                      child: CupertinoTextField(
+                                        controller: editController,
+                                        autofocus: true,
+                                        minLines: 1,
+                                        maxLines: 6,
+                                        decoration: null,
                                         style: TextStyle(
-                                          color: tokens.onAccent,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
+                                          color: tokens.userBubbleText,
+                                          fontSize: 15,
                                         ),
                                       ),
                                     ),
                                   ],
+                                ),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: const Size(28, 28),
+                                        onPressed: () => editing.value = false,
+                                        child: Text(
+                                          l10n.cancel,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      CupertinoButton(
+                                        color: tokens.accent,
+                                        borderRadius: BorderRadius.circular(
+                                          AppTokens.radiusSm,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: const Size(28, 28),
+                                        onPressed: handleSaveEdit,
+                                        child: Text(
+                                          l10n.save,
+                                          style: TextStyle(
+                                            color: tokens.onAccent,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             )
@@ -885,6 +959,72 @@ class _UserMessageTile extends HookConsumerWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 编辑历史用户消息时的紧凑附件胶囊（与输入框保持同行展示）
+class _EditAttachmentChip extends StatelessWidget {
+  const _EditAttachmentChip({
+    required this.attachment,
+    required this.onRemove,
+  });
+
+  final AttachmentBlock attachment;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 180),
+      padding: const EdgeInsets.fromLTRB(8, 3.5, 5, 3.5),
+      decoration: BoxDecoration(
+        color: tokens.surface.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+        border: Border.all(color: tokens.borderSubtle, width: 0.7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            attachment.isImage
+                ? CupertinoIcons.photo
+                : CupertinoIcons.doc_text,
+            size: 13,
+            color: tokens.accent,
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              attachment.fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: tokens.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onRemove,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  CupertinoIcons.xmark,
+                  size: 11,
+                  color: tokens.textTertiary,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -79,7 +79,7 @@
   "copy": "复制",
   "copied": "已复制",
   "untitledChat": "新对话",
-  "inputPlaceholder": "输入消息…（/ 选择技能，@ 选择文件）",
+  "inputPlaceholder": "输入消息…（/ 选择技能，@ 选择上下文）",
   "assistantFallbackName": "助手",
   "addProvider": "添加服务商",
   "editProvider": "编辑服务商",

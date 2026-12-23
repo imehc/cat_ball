@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -12,6 +13,7 @@ import 'package:path/path.dart' as p;
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/network/llm_exception.dart';
+import '../../../../core/storage/folder_bookmark_service.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
@@ -78,14 +80,24 @@ class ChatComposer extends HookConsumerWidget {
     final isPlusMenuOpen = useState(false);
     final gitBranch = useState<String?>(null);
 
-    // `/` 技能与指令、`@` 文件上下文快捷浮层状态
+    // `/` 技能与指令、`@` 文件上下文快捷浮层状态（单实例 OverlayEntry + ValueNotifier，保证滚动与搜索状态零重置）
     final composerLayerLink = useMemoized(LayerLink.new);
     final activeTrigger = useState<_ComposerTriggerMatch?>(null);
     final dismissedTriggerSpan = useRef<String?>(null);
     final quickSelectedIndex = useState(0);
+    final keyboardNavTick = useState(0);
     final workspaceFiles = useState<List<_WorkspaceFileEntry>>(const []);
     final indexedWorkspaceKey = useRef<String?>(null);
+    final browseDir = useState<String?>(null);
+    final browseDirEntries = useState<List<_WorkspaceFileEntry>>(const []);
+    final browseAccessDenied = useState(false);
+    final folderRefreshNonce = useState(0);
+    final panelSearchQuery = useState('');
     final quickOverlayEntry = useRef<OverlayEntry?>(null);
+    final overlayViewState = useMemoized(
+      () => ValueNotifier<_QuickOverlayViewState?>(null),
+    );
+    useEffect(() => overlayViewState.dispose, [overlayViewState]);
 
     final settings = ref.watch(appSettingsProvider);
     final draft = ref.watch(chatDraftProvider);
@@ -133,25 +145,39 @@ class ChatComposer extends HookConsumerWidget {
       };
     }, const []);
 
-    final workspaceDirsKey = (activeWorkspace?.directoryPaths ?? const []).join(
-      '\n',
-    );
+    // 计算 `@` 上下文可直接浏览的本地文件夹列表：优先当前工作区目录，全局态自动兜底展示所有工作区已关联目录
+    final effectiveContextDirs = useMemoized(() {
+      final wsDirs = activeWorkspace?.directoryPaths ?? const <String>[];
+      if (wsDirs.isNotEmpty) {
+        return wsDirs.map(p.canonicalize).toList();
+      }
+      final fallback = ChatWorkspace.normalizeDirectories([
+        for (final ws in allWorkspaces) ...ws.directoryPaths,
+      ]);
+      return fallback.map(p.canonicalize).toList();
+    }, [activeWorkspace?.directoryPaths.join('\n'), allWorkspaces]);
 
-    // 当 `@` 触发且当前工作区绑定了本地文件夹时，异步索引工作区文件供快速筛选
+    final workspaceDirsKey = effectiveContextDirs.join('\n');
+    final effectiveBrowseDir = browseDir.value ??
+        (effectiveContextDirs.length == 1 ? effectiveContextDirs.first : null);
+
+    // 预热 BFS 全工作区文件与文件夹索引（无需等到输入 `@` 才开始扫描，输入 `@` 瞬间秒出结果）
     useEffect(() {
       if (workspaceDirsKey != indexedWorkspaceKey.value) {
         indexedWorkspaceKey.value = null;
         workspaceFiles.value = const [];
+        browseDir.value = null;
+        browseDirEntries.value = const [];
+        browseAccessDenied.value = false;
       }
-      if (!PlatformUtils.isDesktop ||
-          activeTrigger.value?.kind != _ComposerTriggerKind.at ||
-          workspaceDirsKey.isEmpty ||
-          indexedWorkspaceKey.value == workspaceDirsKey) {
+      if (!PlatformUtils.isDesktop || workspaceDirsKey.isEmpty) {
         return null;
       }
       var cancelled = false;
-      final dirs = List<String>.from(activeWorkspace!.directoryPaths);
-      _indexWorkspaceFiles(dirs).then((entries) {
+      final dirs = List<String>.from(effectiveContextDirs);
+      Future<void>(() async {
+        await ref.read(folderBookmarkServiceProvider).ensureAccessAll(dirs);
+        final entries = await _indexWorkspaceFiles(dirs);
         if (!cancelled) {
           indexedWorkspaceKey.value = workspaceDirsKey;
           workspaceFiles.value = entries;
@@ -160,7 +186,39 @@ class ChatComposer extends HookConsumerWidget {
       return () {
         cancelled = true;
       };
-    }, [activeTrigger.value?.kind, workspaceDirsKey]);
+    }, [workspaceDirsKey, folderRefreshNonce.value]);
+
+    // 关闭 `@` 面板时重置临时钻取路径与搜索词
+    useEffect(() {
+      if (activeTrigger.value?.kind != _ComposerTriggerKind.at) {
+        browseDir.value = null;
+        panelSearchQuery.value = '';
+      }
+      return null;
+    }, [activeTrigger.value?.kind]);
+
+    // 预热并实时列出当前浏览文件夹的直接子项（支持任意深度钻取，并明确识别 macOS 沙盒权限受限状态）
+    useEffect(() {
+      final dir = effectiveBrowseDir;
+      if (!PlatformUtils.isDesktop || dir == null || dir.isEmpty) {
+        browseDirEntries.value = const [];
+        browseAccessDenied.value = false;
+        return null;
+      }
+      var cancelled = false;
+      final wsRoots = List<String>.from(effectiveContextDirs);
+      Future<void>(() async {
+        await ref.read(folderBookmarkServiceProvider).ensureAccess(dir);
+        final res = await _listDirectChildren(dir, wsRoots);
+        if (!cancelled) {
+          browseDirEntries.value = res.entries;
+          browseAccessDenied.value = res.accessDenied;
+        }
+      });
+      return () {
+        cancelled = true;
+      };
+    }, [effectiveBrowseDir, workspaceDirsKey, folderRefreshNonce.value]);
 
     useEffect(() {
       void listener() {
@@ -783,9 +841,45 @@ class ChatComposer extends HookConsumerWidget {
 
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final trigger = activeTrigger.value;
+    final canonicalWorkspaceRoots = effectiveContextDirs;
 
-    // 构造当前 `/`（技能/模式）或 `@`（工作区文件/本地文件）快捷候选列表
+    // 计算当前 `@` 面板的面包屑路径与返回上级目标
+    String? currentBrowseLabel;
+    bool canNavigateUp = false;
+    String? parentBrowseDir;
+    if (trigger?.kind == _ComposerTriggerKind.at &&
+        effectiveBrowseDir != null) {
+      final cur = effectiveBrowseDir;
+      String? matchedRoot;
+      for (final root in canonicalWorkspaceRoots) {
+        if (cur == root || p.isWithin(root, cur)) {
+          matchedRoot = root;
+          break;
+        }
+      }
+      if (matchedRoot != null) {
+        final rootName = ChatWorkspace.folderDisplayName(matchedRoot);
+        if (cur == matchedRoot) {
+          currentBrowseLabel = rootName;
+          if (canonicalWorkspaceRoots.length > 1) {
+            canNavigateUp = true;
+            parentBrowseDir = null;
+          }
+        } else {
+          final rel = p.relative(cur, from: matchedRoot);
+          currentBrowseLabel = '$rootName/$rel';
+          canNavigateUp = true;
+          parentBrowseDir = p.dirname(cur);
+        }
+      }
+    }
+
+    // 构造当前 `/`（技能/模式）或 `@`（支持文件夹钻取 + 全工作区实时搜索）快捷候选列表
     final quickCommandItems = <_QuickCommandItem>[];
+    final effectiveAtQuery = panelSearchQuery.value.trim().isNotEmpty
+        ? panelSearchQuery.value.trim().toLowerCase()
+        : (trigger?.query ?? '').trim().toLowerCase();
+
     if (trigger != null) {
       final q = trigger.query.toLowerCase();
       if (trigger.kind == _ComposerTriggerKind.slash) {
@@ -852,58 +946,142 @@ class ChatComposer extends HookConsumerWidget {
           }
         }
       } else {
-        // `@` 文件选择：优先匹配当前工作区已关联本地文件夹内的文件，并始终提供「浏览本地文件…」兜底
-        final matched = <_WorkspaceFileEntry>[];
-        if (workspaceFiles.value.isNotEmpty) {
+        // `@` 上下文选择：
+        // - 无搜索词：按文件夹层级浏览（多文件夹工作区先列根目录，单文件夹/已进入目录列当前目录的文件夹与文件，点击文件夹进入下级）
+        // - 有搜索词：全工作区实时搜索匹配的文件与文件夹（优先当前浏览目录下的命中）
+        final showWorkspacePrefix = canonicalWorkspaceRoots.length > 1;
+        if (effectiveAtQuery.isEmpty) {
+          if (effectiveBrowseDir == null &&
+              canonicalWorkspaceRoots.length > 1) {
+            for (final root in canonicalWorkspaceRoots) {
+              quickCommandItems.add(
+                _QuickCommandItem(
+                  id: 'dir:$root',
+                  title: ChatWorkspace.folderDisplayName(root),
+                  subtitle: ChatWorkspace.formatDisplayDirectory(root),
+                  icon: CupertinoIcons.folder_fill,
+                  isFolder: true,
+                ),
+              );
+            }
+          } else if (browseAccessDenied.value && effectiveBrowseDir != null) {
+            quickCommandItems.add(
+              _QuickCommandItem(
+                id: 'reauth_dir:$effectiveBrowseDir',
+                title: isZh
+                    ? '重新授权访问「${ChatWorkspace.folderDisplayName(effectiveBrowseDir)}」'
+                    : 'Re-authorize "${ChatWorkspace.folderDisplayName(effectiveBrowseDir)}"',
+                subtitle: isZh
+                    ? 'macOS 沙盒需要确认文件夹读取权限，点击后即可直接浏览与搜索'
+                    : 'Confirm folder access permission in macOS sandbox to browse inline',
+                icon: CupertinoIcons.lock_shield,
+              ),
+            );
+          } else if (canonicalWorkspaceRoots.isEmpty &&
+              PlatformUtils.isDesktop) {
+            quickCommandItems.add(
+              _QuickCommandItem(
+                id: 'link_workspace_folder',
+                title: isZh ? '关联本地文件夹…' : 'Link local folder...',
+                subtitle: isZh
+                    ? '关联后可直接在 @ 面板中浏览和搜索任意文件'
+                    : 'Link a folder to browse and search files directly here',
+                icon: CupertinoIcons.folder_badge_plus,
+              ),
+            );
+          } else {
+            for (final entry in browseDirEntries.value) {
+              quickCommandItems.add(
+                _QuickCommandItem(
+                  id: entry.isDirectory
+                      ? 'dir:${entry.absolutePath}'
+                      : 'file:${entry.absolutePath}',
+                  title: entry.fileName,
+                  subtitle: entry.isDirectory
+                      ? (isZh ? '点击进入文件夹' : 'Open folder')
+                      : null,
+                  icon: entry.isDirectory
+                      ? CupertinoIcons.folder_fill
+                      : _iconForFileExtension(entry.fileName),
+                  isFolder: entry.isDirectory,
+                ),
+              );
+            }
+          }
+        } else {
+          // 合并当前目录实时列表与 BFS 全局索引，确保任意深度的文件/文件夹均可被搜索命中
+          final dedupMap = <String, _WorkspaceFileEntry>{};
+          for (final e in browseDirEntries.value) {
+            dedupMap[e.absolutePath] = e;
+          }
+          for (final e in workspaceFiles.value) {
+            dedupMap.putIfAbsent(e.absolutePath, () => e);
+          }
+
+          final curDir = effectiveBrowseDir;
+          final inCurFolderPrefix = <_WorkspaceFileEntry>[];
           final prefixHits = <_WorkspaceFileEntry>[];
           final nameHits = <_WorkspaceFileEntry>[];
           final pathHits = <_WorkspaceFileEntry>[];
-          for (final entry in workspaceFiles.value) {
+
+          for (final entry in dedupMap.values) {
             final lowerName = entry.fileName.toLowerCase();
             final lowerRel = entry.relativePath.toLowerCase();
-            if (q.isEmpty) {
-              prefixHits.add(entry);
-            } else if (lowerName.startsWith(q)) {
-              prefixHits.add(entry);
-            } else if (lowerName.contains(q)) {
+            final inCurrent = curDir != null &&
+                p.isWithin(curDir, entry.absolutePath);
+            if (lowerName.startsWith(effectiveAtQuery)) {
+              if (inCurrent) {
+                inCurFolderPrefix.add(entry);
+              } else {
+                prefixHits.add(entry);
+              }
+            } else if (lowerName.contains(effectiveAtQuery)) {
               nameHits.add(entry);
-            } else if (lowerRel.contains(q)) {
+            } else if (lowerRel.contains(effectiveAtQuery)) {
               pathHits.add(entry);
             }
           }
-          matched
-            ..addAll(prefixHits)
-            ..addAll(nameHits)
-            ..addAll(pathHits);
+
+          final matched = <_WorkspaceFileEntry>[
+            ...inCurFolderPrefix,
+            ...prefixHits,
+            ...nameHits,
+            ...pathHits,
+          ];
+
+          for (final entry in matched.take(60)) {
+            final subtitle = showWorkspacePrefix
+                ? '${entry.workspaceLabel}/${entry.relativePath}'
+                : entry.relativePath;
+            quickCommandItems.add(
+              _QuickCommandItem(
+                id: entry.isDirectory
+                    ? 'dir:${entry.absolutePath}'
+                    : 'file:${entry.absolutePath}',
+                title: entry.fileName,
+                subtitle: subtitle,
+                icon: entry.isDirectory
+                    ? CupertinoIcons.folder_fill
+                    : _iconForFileExtension(entry.fileName),
+                isFolder: entry.isDirectory,
+              ),
+            );
+          }
         }
 
-        final showWorkspacePrefix =
-            (activeWorkspace?.directoryPaths.length ?? 0) > 1;
-        for (final file in matched.take(12)) {
-          final subtitle = showWorkspacePrefix
-              ? '${file.workspaceLabel}/${file.relativePath}'
-              : file.relativePath;
+        if (canonicalWorkspaceRoots.isEmpty || effectiveAtQuery.isNotEmpty) {
           quickCommandItems.add(
             _QuickCommandItem(
-              id: 'file:${file.absolutePath}',
-              title: file.fileName,
-              subtitle: subtitle,
-              icon: _iconForFileExtension(file.fileName),
+              id: 'pick_local_file',
+              title: isZh ? '从系统选择外部文件…' : 'Pick external file...',
+              subtitle: isZh
+                  ? '打开系统文件选择器添加工作区外的文件'
+                  : 'Choose a file outside linked folders',
+              icon: CupertinoIcons.paperclip,
+              dividerBefore: quickCommandItems.isNotEmpty,
             ),
           );
         }
-
-        quickCommandItems.add(
-          _QuickCommandItem(
-            id: 'pick_local_file',
-            title: isZh ? '浏览本地文件…' : 'Browse local files...',
-            subtitle: isZh
-                ? '从系统文件选择器添加附件'
-                : 'Attach files from system file picker',
-            icon: CupertinoIcons.paperclip,
-            dividerBefore: quickCommandItems.isNotEmpty,
-          ),
-        );
       }
     }
 
@@ -922,9 +1100,90 @@ class ChatComposer extends HookConsumerWidget {
       );
       activeTrigger.value = null;
       quickSelectedIndex.value = 0;
+      panelSearchQuery.value = '';
+    }
+
+    void handleNavigateUp() {
+      if (!canNavigateUp) return;
+      browseDir.value = parentBrowseDir;
+      quickSelectedIndex.value = 0;
     }
 
     Future<void> applyQuickCommandItem(_QuickCommandItem item) async {
+      // 重新授权 macOS 沙盒目录或直接关联工作区目录（完成后留在 `@` 面板中立即展示目录文件）
+      if (item.id.startsWith('reauth_dir:')) {
+        final targetDir = item.id.substring(11);
+        final pickedUri = await FilePicker.pickDirectory(
+          dialogTitle: l10n.workspaceFolderLabel,
+          initialDirectory: targetDir,
+        );
+        if (pickedUri != null) {
+          final path = pickedUri.scheme == 'file'
+              ? pickedUri.toFilePath()
+              : pickedUri.path;
+          if (path.trim().isNotEmpty) {
+            await ref
+                .read(folderBookmarkServiceProvider)
+                .saveBookmarkForPath(path.trim());
+            browseDir.value = p.canonicalize(path.trim());
+            folderRefreshNonce.value++;
+          }
+        }
+        return;
+      }
+      if (item.id == 'link_workspace_folder') {
+        final ws = activeWorkspace;
+        if (ws != null) {
+          final pickedUri = await FilePicker.pickDirectory(
+            dialogTitle: l10n.workspaceFolderLabel,
+          );
+          if (pickedUri != null) {
+            final path = pickedUri.scheme == 'file'
+                ? pickedUri.toFilePath()
+                : pickedUri.path;
+            if (path.trim().isNotEmpty) {
+              await ref
+                  .read(workspacesProvider.notifier)
+                  .addDirectory(ws.id, path.trim());
+              browseDir.value = p.canonicalize(path.trim());
+              folderRefreshNonce.value++;
+            }
+          }
+        } else {
+          final created = await showWorkspaceEditorDialog(
+            context: context,
+            ref: ref,
+          );
+          if (created != null) {
+            onSelectWorkspace?.call(created.id);
+          }
+        }
+        return;
+      }
+
+      // 点击文件夹时直接进入该文件夹继续浏览，不关闭浮层、不清除 `@`
+      if (item.id.startsWith('dir:')) {
+        final targetDir = item.id.substring(4);
+        browseDir.value = p.canonicalize(targetDir);
+        panelSearchQuery.value = '';
+        quickSelectedIndex.value = 0;
+        // 若输入框中已有 `@query` 搜索片段，保留 `@` 便于继续浏览或输入新筛选词
+        final curMatch = activeTrigger.value;
+        if (curMatch != null &&
+            curMatch.kind == _ComposerTriggerKind.at &&
+            curMatch.query.isNotEmpty) {
+          final text = controller.text;
+          final start = curMatch.start.clamp(0, text.length);
+          final end = curMatch.end.clamp(start, text.length);
+          final nextText = text.replaceRange(start, end, '@');
+          controller.value = TextEditingValue(
+            text: nextText,
+            selection: TextSelection.collapsed(offset: start + 1),
+          );
+        }
+        return;
+      }
+
       final currentMatch = activeTrigger.value;
       if (currentMatch != null) {
         removeTriggerToken(currentMatch);
@@ -962,90 +1221,107 @@ class ChatComposer extends HookConsumerWidget {
       focusNode.requestFocus();
     }
 
-    // 管理 `/` 与 `@` 快捷悬浮面板 Overlay（紧贴输入框上方，不引起布局抖动）
+    // 构造持久 Overlay 的最新视图快照，并在帧后安全写入 ValueNotifier（避免 build 期内触发 Overlay markNeedsBuild，且彻底保持滚动位置与搜索焦点）
+    final nextOverlayState = trigger == null
+        ? null
+        : _QuickOverlayViewState(
+            kind: trigger.kind,
+            headerTitle: trigger.kind == _ComposerTriggerKind.slash
+                ? (isZh ? '选择技能与指令' : 'Skills & Commands')
+                : (isZh ? '选择上下文' : 'Attach Context'),
+            emptyHint: trigger.kind == _ComposerTriggerKind.slash
+                ? (isZh ? '未找到匹配的技能或指令' : 'No matching skills or commands')
+                : (isZh ? '该目录下暂无匹配文件' : 'No matching files'),
+            items: quickCommandItems,
+            selectedIndex: clampedQuickIdx,
+            keyboardNavTick: keyboardNavTick.value,
+            showSearchBar: trigger.kind == _ComposerTriggerKind.at &&
+                canonicalWorkspaceRoots.isNotEmpty,
+            searchQuery: panelSearchQuery.value,
+            browseLabel: currentBrowseLabel,
+            canNavigateUp: canNavigateUp,
+            onNavigateUp: handleNavigateUp,
+            onSearchChanged: (value) {
+              panelSearchQuery.value = value;
+              quickSelectedIndex.value = 0;
+            },
+            onHoverIndex: (idx) {
+              if (quickSelectedIndex.value != idx) {
+                quickSelectedIndex.value = idx;
+              }
+            },
+            onSelect: applyQuickCommandItem,
+            onDismiss: () {
+              dismissedTriggerSpan.value =
+                  '${trigger.kind.name}:${trigger.start}:${trigger.query}';
+              activeTrigger.value = null;
+              panelSearchQuery.value = '';
+              focusNode.requestFocus();
+            },
+          );
+
     useEffect(() {
-      void removeOverlay() {
-        quickOverlayEntry.value?.remove();
-        quickOverlayEntry.value = null;
-      }
-
-      if (trigger == null) {
-        removeOverlay();
-        return null;
-      }
-
-      final overlay = Overlay.maybeOf(context);
-      if (overlay == null) {
-        removeOverlay();
-        return null;
-      }
-
-      final headerTitle = trigger.kind == _ComposerTriggerKind.slash
-          ? (isZh ? '选择技能与指令' : 'Skills & Commands')
-          : (isZh ? '选择文件上下文' : 'Attach File');
-      final emptyHint = trigger.kind == _ComposerTriggerKind.slash
-          ? (isZh ? '未找到匹配的技能或指令' : 'No matching skills or commands')
-          : (isZh ? '未找到匹配的文件' : 'No matching files');
-
-      Widget buildOverlay(BuildContext _) {
-        return Positioned.fill(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () {
-                    dismissedTriggerSpan.value =
-                        '${trigger.kind.name}:${trigger.start}:${trigger.query}';
-                    activeTrigger.value = null;
-                  },
-                ),
-              ),
-              CompositedTransformFollower(
-                link: composerLayerLink,
-                showWhenUnlinked: false,
-                targetAnchor: Alignment.topLeft,
-                followerAnchor: Alignment.bottomLeft,
-                offset: const Offset(0, -6),
-                child: _QuickCommandOverlaySurface(
-                  headerTitle: headerTitle,
-                  emptyHint: emptyHint,
-                  items: quickCommandItems,
-                  selectedIndex: clampedQuickIdx,
-                  onHoverIndex: (idx) {
-                    if (quickSelectedIndex.value != idx) {
-                      quickSelectedIndex.value = idx;
-                    }
-                  },
-                  onSelect: applyQuickCommandItem,
-                ),
-              ),
-            ],
-          ),
-        );
-      }
-
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
-        if (quickOverlayEntry.value != null) {
-          quickOverlayEntry.value!.remove();
-          quickOverlayEntry.value = null;
+        overlayViewState.value = nextOverlayState;
+      });
+      return null;
+    });
+
+    // 仅在浮层“打开 / 关闭”切换时插拔唯一 OverlayEntry，期间所有列表与滚动更新零重建
+    final isOverlayActive = trigger != null;
+    useEffect(() {
+      if (!isOverlayActive) {
+        quickOverlayEntry.value?.remove();
+        quickOverlayEntry.value = null;
+        return null;
+      }
+      if (quickOverlayEntry.value != null) return null;
+
+      final overlay = Overlay.maybeOf(context);
+      if (overlay == null) return null;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted ||
+            activeTrigger.value == null ||
+            quickOverlayEntry.value != null) {
+          return;
         }
-        if (activeTrigger.value == null) return;
-        final entry = OverlayEntry(builder: buildOverlay);
+        overlayViewState.value = nextOverlayState;
+        final entry = OverlayEntry(
+          builder: (_) => ValueListenableBuilder<_QuickOverlayViewState?>(
+            valueListenable: overlayViewState,
+            builder: (_, viewState, _) {
+              if (viewState == null) return const SizedBox.shrink();
+              return Positioned.fill(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: viewState.onDismiss,
+                      ),
+                    ),
+                    CompositedTransformFollower(
+                      link: composerLayerLink,
+                      showWhenUnlinked: false,
+                      targetAnchor: Alignment.topLeft,
+                      followerAnchor: Alignment.bottomLeft,
+                      offset: const Offset(0, -6),
+                      child: _QuickCommandOverlaySurface(viewState: viewState),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
         quickOverlayEntry.value = entry;
         overlay.insert(entry);
       });
 
       return null;
-    }, [
-      trigger,
-      clampedQuickIdx,
-      quickCommandItems.length,
-      workspaceFiles.value.length,
-      currentParams.activeSkillIds.length,
-      currentParams.responseMode,
-    ]);
+    }, [isOverlayActive]);
 
     // 组件卸载时彻底移除快捷悬浮层
     useEffect(() {
@@ -1067,18 +1343,21 @@ class ChatComposer extends HookConsumerWidget {
           final t = activeTrigger.value!;
           dismissedTriggerSpan.value = '${t.kind.name}:${t.start}:${t.query}';
           activeTrigger.value = null;
+          panelSearchQuery.value = '';
           return KeyEventResult.handled;
         }
         if (quickCommandItems.isNotEmpty) {
           if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
             quickSelectedIndex.value =
                 (clampedQuickIdx + 1) % quickCommandItems.length;
+            keyboardNavTick.value++;
             return KeyEventResult.handled;
           }
           if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
             quickSelectedIndex.value =
                 (clampedQuickIdx - 1 + quickCommandItems.length) %
                 quickCommandItems.length;
+            keyboardNavTick.value++;
             return KeyEventResult.handled;
           }
           if (event is KeyDownEvent &&
@@ -1093,9 +1372,15 @@ class ChatComposer extends HookConsumerWidget {
 
       if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
-      // 输入为空时按 Backspace 快捷移除最后一个同行技能标签或重置响应模式
+      // 输入为空时按 Backspace 快捷移除最后一个同行上下文附件、技能标签或重置响应模式
       if (event.logicalKey == LogicalKeyboardKey.backspace &&
           controller.text.isEmpty) {
+        if (pendingAttachments.isNotEmpty) {
+          ref
+              .read(pendingAttachmentsProvider.notifier)
+              .removeById(pendingAttachments.last.id);
+          return KeyEventResult.handled;
+        }
         if (selectedSkills.isNotEmpty) {
           final nextIds = List<String>.from(currentParams.activeSkillIds)
             ..remove(selectedSkills.last.id);
@@ -1142,6 +1427,9 @@ class ChatComposer extends HookConsumerWidget {
         return KeyEventResult.ignored;
       }
     }
+
+    // 将按键拦截直接挂在主输入框的 focusNode 上，优先于 macOS IME/EditableText 的默认换行行为
+    focusNode.onKeyEvent = handleKeyEvent;
 
     final showWebSearchToggle =
         activeModel != null &&
@@ -1205,6 +1493,14 @@ class ChatComposer extends HookConsumerWidget {
             saveParams(currentParams.copyWith(activeSkillIds: next));
           },
         ),
+      for (final att in pendingAttachments)
+        DraftAttachmentPill(
+          key: ValueKey('inline_att_${att.id}'),
+          attachment: att,
+          onRemove: () {
+            ref.read(pendingAttachmentsProvider.notifier).removeById(att.id);
+          },
+        ),
     ];
 
     final folderChipLabel = activeWorkspace != null
@@ -1255,66 +1551,52 @@ class ChatComposer extends HookConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 待发送附件条
-              DraftAttachmentStrip(
-                attachments: pendingAttachments,
-                onRemove: (id) {
-                  ref.read(pendingAttachmentsProvider.notifier).removeById(id);
-                },
-              ),
-
-              // 文本输入区（技能/模式标签与输入光标保持同一行，不强行换行；标签超过 2 个时自动折行防拥挤）
+              // 文本输入区（上下文文件、技能与模式标签与输入光标保持同一行，不强行换行；标签超过 2 个时自动折行防拥挤）
               if (inlineChips.length > 2) ...[
-                Wrap(spacing: 6, runSpacing: 5, children: inlineChips),
+                Wrap(spacing: 6, runSpacing: 6, children: inlineChips),
                 const SizedBox(height: 6),
               ],
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   if (inlineChips.isNotEmpty && inlineChips.length <= 2) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (var i = 0; i < inlineChips.length; i++) ...[
-                            if (i > 0) const SizedBox(width: 5),
-                            inlineChips[i],
-                          ],
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < inlineChips.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 5),
+                          inlineChips[i],
                         ],
-                      ),
+                      ],
                     ),
                     const SizedBox(width: 6),
                   ],
                   Expanded(
-                    child: Focus(
-                      onKeyEvent: handleKeyEvent,
-                      child: CupertinoTextField(
-                        controller: controller,
-                        focusNode: focusNode,
-                        autofocus: autofocus,
-                        placeholder: isTranscribing.value
-                            ? l10n.voiceTranscribing
-                            : isRecording.value
-                            ? l10n.voiceRecording
-                            : l10n.inputPlaceholder,
-                        minLines: 1,
-                        maxLines: 6,
-                        textInputAction: TextInputAction.newline,
-                        decoration: null,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 4,
-                        ),
-                        style: TextStyle(
-                          color: tokens.textPrimary,
-                          fontSize: 15,
-                          height: 1.45,
-                        ),
-                        placeholderStyle: TextStyle(
-                          color: tokens.textTertiary,
-                          fontSize: 15,
-                        ),
+                    child: CupertinoTextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      autofocus: autofocus,
+                      placeholder: isTranscribing.value
+                          ? l10n.voiceTranscribing
+                          : isRecording.value
+                          ? l10n.voiceRecording
+                          : l10n.inputPlaceholder,
+                      minLines: 1,
+                      maxLines: 6,
+                      textInputAction: TextInputAction.newline,
+                      decoration: null,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
+                      ),
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 15,
+                        height: 1.45,
+                      ),
+                      placeholderStyle: TextStyle(
+                        color: tokens.textTertiary,
+                        fontSize: 15,
                       ),
                     ),
                   ),
@@ -2324,12 +2606,14 @@ class _WorkspaceFileEntry {
     required this.relativePath,
     required this.fileName,
     required this.workspaceLabel,
+    required this.isDirectory,
   });
 
   final String absolutePath;
   final String relativePath;
   final String fileName;
   final String workspaceLabel;
+  final bool isDirectory;
 }
 
 class _QuickCommandItem {
@@ -2339,6 +2623,7 @@ class _QuickCommandItem {
     required this.icon,
     this.subtitle,
     this.isSelected = false,
+    this.isFolder = false,
     this.dividerBefore = false,
   });
 
@@ -2347,10 +2632,47 @@ class _QuickCommandItem {
   final IconData icon;
   final String? subtitle;
   final bool isSelected;
+  final bool isFolder;
   final bool dividerBefore;
 }
 
-/// 检测输入框光标前是否处于 `/`（技能/指令）或 `@`（选择文件）触发词片段
+class _QuickOverlayViewState {
+  const _QuickOverlayViewState({
+    required this.kind,
+    required this.headerTitle,
+    required this.emptyHint,
+    required this.items,
+    required this.selectedIndex,
+    required this.keyboardNavTick,
+    required this.showSearchBar,
+    required this.searchQuery,
+    this.browseLabel,
+    required this.canNavigateUp,
+    required this.onNavigateUp,
+    required this.onSearchChanged,
+    required this.onHoverIndex,
+    required this.onSelect,
+    required this.onDismiss,
+  });
+
+  final _ComposerTriggerKind kind;
+  final String headerTitle;
+  final String emptyHint;
+  final List<_QuickCommandItem> items;
+  final int selectedIndex;
+  final int keyboardNavTick;
+  final bool showSearchBar;
+  final String searchQuery;
+  final String? browseLabel;
+  final bool canNavigateUp;
+  final VoidCallback onNavigateUp;
+  final ValueChanged<String> onSearchChanged;
+  final ValueChanged<int> onHoverIndex;
+  final ValueChanged<_QuickCommandItem> onSelect;
+  final VoidCallback onDismiss;
+}
+
+/// 检测输入框光标前是否处于 `/`（技能/指令）或 `@`（选择上下文）触发词片段
 _ComposerTriggerMatch? _detectComposerTrigger(
   String text,
   TextSelection selection,
@@ -2400,56 +2722,178 @@ const Set<String> _ignoredQuickIndexDirs = {
   '.vscode',
   'Pods',
   '.gradle',
+  'ephemeral',
+  'DerivedData',
+  '.symlinks',
+  'xcuserdata',
+  '__pycache__',
+  '.venv',
+  'target',
 };
 
-/// 轻量索引当前工作区所有关联文件夹中的文件（供 `@` 实时过滤选文件）
+/// 列出指定文件夹的直接子项（文件夹排在前面、文件排在后面，供 `@` 层级钻取浏览；并显式区分 macOS 沙盒无权限状态）
+Future<({List<_WorkspaceFileEntry> entries, bool accessDenied})>
+_listDirectChildren(
+  String dirPath,
+  List<String> canonicalWorkspaceRoots,
+) async {
+  final dir = Directory(dirPath);
+  try {
+    if (!await dir.exists()) {
+      return (entries: const <_WorkspaceFileEntry>[], accessDenied: false);
+    }
+  } on FileSystemException catch (err) {
+    final code = err.osError?.errorCode;
+    return (
+      entries: const <_WorkspaceFileEntry>[],
+      accessDenied: code == 1 || code == 13,
+    );
+  }
+
+  final canonicalDir = p.canonicalize(dirPath);
+  var matchedRoot = canonicalDir;
+  for (final root in canonicalWorkspaceRoots) {
+    if (canonicalDir == root || p.isWithin(root, canonicalDir)) {
+      matchedRoot = root;
+      break;
+    }
+  }
+  final label = ChatWorkspace.folderDisplayName(matchedRoot);
+
+  List<FileSystemEntity> children;
+  try {
+    children = await dir.list(followLinks: false).toList();
+  } on FileSystemException catch (err) {
+    final code = err.osError?.errorCode;
+    return (
+      entries: const <_WorkspaceFileEntry>[],
+      accessDenied: code == 1 || code == 13,
+    );
+  } catch (_) {
+    return (entries: const <_WorkspaceFileEntry>[], accessDenied: false);
+  }
+
+  final folders = <_WorkspaceFileEntry>[];
+  final files = <_WorkspaceFileEntry>[];
+
+  for (final entity in children) {
+    final name = p.basename(entity.path);
+    if (name.startsWith('.') && name != '.env' && name != '.gitignore') {
+      continue;
+    }
+    if (entity is Directory) {
+      if (_ignoredQuickIndexDirs.contains(name)) continue;
+      final rel = p.relative(entity.path, from: matchedRoot);
+      folders.add(
+        _WorkspaceFileEntry(
+          absolutePath: p.canonicalize(entity.path),
+          relativePath: rel,
+          fileName: name,
+          workspaceLabel: label,
+          isDirectory: true,
+        ),
+      );
+    } else if (entity is File) {
+      final rel = p.relative(entity.path, from: matchedRoot);
+      files.add(
+        _WorkspaceFileEntry(
+          absolutePath: p.canonicalize(entity.path),
+          relativePath: rel,
+          fileName: name,
+          workspaceLabel: label,
+          isDirectory: false,
+        ),
+      );
+    }
+  }
+
+  folders.sort(
+    (a, b) => a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase()),
+  );
+  files.sort(
+    (a, b) => a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase()),
+  );
+  return (entries: [...folders, ...files], accessDenied: false);
+}
+
+/// 广度优先（BFS）索引当前工作区所有关联文件夹中的文件与子文件夹，避免字母序前面的目录耗尽配额导致漏掉 `lib/` 等代码目录
 Future<List<_WorkspaceFileEntry>> _indexWorkspaceFiles(
   List<String> directories,
 ) async {
-  const maxFiles = 500;
-  const maxDepth = 5;
+  const maxEntries = 3000;
+  const maxDepth = 8;
   final results = <_WorkspaceFileEntry>[];
 
-  for (final root in directories) {
-    if (results.length >= maxFiles) break;
-    final dir = Directory(root);
+  final queue = Queue<({Directory dir, String root, String label, int depth})>();
+  for (final rawRoot in directories) {
+    final dir = Directory(rawRoot);
     if (!await dir.exists()) continue;
-    final canonicalRoot = p.canonicalize(root);
-    final label = ChatWorkspace.folderDisplayName(canonicalRoot);
+    final canonicalRoot = p.canonicalize(rawRoot);
+    queue.add((
+      dir: dir,
+      root: canonicalRoot,
+      label: ChatWorkspace.folderDisplayName(canonicalRoot),
+      depth: 1,
+    ));
+  }
 
-    Future<void> walk(Directory current, int depth) async {
-      if (depth > maxDepth || results.length >= maxFiles) return;
-      List<FileSystemEntity> children;
-      try {
-        children = await current.list(followLinks: false).toList();
-      } catch (_) {
-        return;
+  while (queue.isNotEmpty && results.length < maxEntries) {
+    final current = queue.removeFirst();
+    if (current.depth > maxDepth) continue;
+    List<FileSystemEntity> children;
+    try {
+      children = await current.dir.list(followLinks: false).toList();
+    } catch (_) {
+      continue;
+    }
+    children.sort(
+      (a, b) => p
+          .basename(a.path)
+          .toLowerCase()
+          .compareTo(p.basename(b.path).toLowerCase()),
+    );
+
+    for (final entity in children) {
+      if (results.length >= maxEntries) break;
+      final name = p.basename(entity.path);
+      if (name.startsWith('.') && name != '.env' && name != '.gitignore') {
+        continue;
       }
-      children.sort((a, b) => a.path.compareTo(b.path));
-      for (final entity in children) {
-        if (results.length >= maxFiles) break;
-        final name = p.basename(entity.path);
-        if (name.startsWith('.') && name != '.env' && name != '.gitignore') {
-          continue;
+      if (entity is Directory) {
+        if (_ignoredQuickIndexDirs.contains(name)) continue;
+        final canonicalPath = p.canonicalize(entity.path);
+        final rel = p.relative(canonicalPath, from: current.root);
+        results.add(
+          _WorkspaceFileEntry(
+            absolutePath: canonicalPath,
+            relativePath: rel,
+            fileName: name,
+            workspaceLabel: current.label,
+            isDirectory: true,
+          ),
+        );
+        if (current.depth < maxDepth) {
+          queue.add((
+            dir: entity,
+            root: current.root,
+            label: current.label,
+            depth: current.depth + 1,
+          ));
         }
-        if (entity is Directory) {
-          if (_ignoredQuickIndexDirs.contains(name)) continue;
-          await walk(entity, depth + 1);
-        } else if (entity is File) {
-          final rel = p.relative(entity.path, from: canonicalRoot);
-          results.add(
-            _WorkspaceFileEntry(
-              absolutePath: entity.path,
-              relativePath: rel,
-              fileName: name,
-              workspaceLabel: label,
-            ),
-          );
-        }
+      } else if (entity is File) {
+        final canonicalPath = p.canonicalize(entity.path);
+        final rel = p.relative(canonicalPath, from: current.root);
+        results.add(
+          _WorkspaceFileEntry(
+            absolutePath: canonicalPath,
+            relativePath: rel,
+            fileName: name,
+            workspaceLabel: current.label,
+            isDirectory: false,
+          ),
+        );
       }
     }
-
-    await walk(dir, 1);
   }
   return results;
 }
@@ -2479,32 +2923,77 @@ IconData _iconForFileExtension(String fileName) {
   };
 }
 
-/// `/` 与 `@` 快捷指令浮层面板（支持键盘上下选择、Enter/Tab 确认与鼠标点击）
-class _QuickCommandOverlaySurface extends StatelessWidget {
-  const _QuickCommandOverlaySurface({
-    required this.headerTitle,
-    required this.emptyHint,
-    required this.items,
-    required this.selectedIndex,
-    required this.onHoverIndex,
-    required this.onSelect,
-  });
+/// `/` 与 `@` 快捷指令浮层面板（持久滚动控制器 + 内置搜索框 + 文件夹钻取 + 键盘导航）
+class _QuickCommandOverlaySurface extends StatefulWidget {
+  const _QuickCommandOverlaySurface({required this.viewState});
 
-  final String headerTitle;
-  final String emptyHint;
-  final List<_QuickCommandItem> items;
-  final int selectedIndex;
-  final ValueChanged<int> onHoverIndex;
-  final ValueChanged<_QuickCommandItem> onSelect;
+  final _QuickOverlayViewState viewState;
+
+  @override
+  State<_QuickCommandOverlaySurface> createState() =>
+      _QuickCommandOverlaySurfaceState();
+}
+
+class _QuickCommandOverlaySurfaceState
+    extends State<_QuickCommandOverlaySurface> {
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void didUpdateWidget(covariant _QuickCommandOverlaySurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.viewState;
+    final prev = oldWidget.viewState;
+
+    // 同步清空或重置搜索框（如点击进入下级文件夹后）
+    if (_searchController.text != next.searchQuery) {
+      _searchController.value = TextEditingValue(
+        text: next.searchQuery,
+        selection: TextSelection.collapsed(offset: next.searchQuery.length),
+      );
+    }
+
+    // 切换目录时将列表平滑回到顶部
+    if (prev.browseLabel != next.browseLabel && _scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+
+    // 仅在键盘上下方向键触发时确保选中项滚入可视区，避免干扰鼠标/触控板自由滚动
+    if (prev.keyboardNavTick != next.keyboardNavTick &&
+        _scrollController.hasClients &&
+        next.items.isNotEmpty) {
+      const estRowHeight = 42.0;
+      final targetTop = next.selectedIndex * estRowHeight;
+      final targetBottom = targetTop + estRowHeight;
+      final viewTop = _scrollController.offset;
+      final viewBottom = viewTop + _scrollController.position.viewportDimension;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (targetTop < viewTop) {
+        _scrollController.jumpTo(targetTop.clamp(0.0, maxExtent));
+      } else if (targetBottom > viewBottom) {
+        final nextOffset =
+            targetBottom - _scrollController.position.viewportDimension;
+        _scrollController.jumpTo(nextOffset.clamp(0.0, maxExtent));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final vs = widget.viewState;
 
     return Container(
-      width: 396,
-      constraints: const BoxConstraints(maxHeight: 286),
+      width: 420,
+      constraints: const BoxConstraints(maxHeight: 340),
       decoration: BoxDecoration(
         color: tokens.surface,
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -2524,12 +3013,13 @@ class _QuickCommandOverlaySurface extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 标题栏
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: Row(
               children: [
                 Text(
-                  headerTitle,
+                  vs.headerTitle,
                   style: TextStyle(
                     color: tokens.textSecondary,
                     fontSize: 11.5,
@@ -2550,12 +3040,115 @@ class _QuickCommandOverlaySurface extends StatelessWidget {
               ],
             ),
           ),
+
+          // `@` 上下文面板内置搜索框（支持直接搜索工作区任意文件与子文件夹）
+          if (vs.showSearchBar)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 7),
+              child: CupertinoSearchTextField(
+                controller: _searchController,
+                placeholder: isZh
+                    ? '搜索文件或文件夹…'
+                    : 'Search files or folders...',
+                backgroundColor: tokens.surfaceSecondary,
+                style: TextStyle(color: tokens.textPrimary, fontSize: 12.5),
+                placeholderStyle: TextStyle(
+                  color: tokens.textTertiary,
+                  fontSize: 12.5,
+                ),
+                itemColor: tokens.textTertiary,
+                itemSize: 14,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                onChanged: vs.onSearchChanged,
+                onSubmitted: (_) {
+                  if (vs.items.isNotEmpty) {
+                    vs.onSelect(
+                      vs.items[vs.selectedIndex.clamp(0, vs.items.length - 1)],
+                    );
+                  }
+                },
+              ),
+            ),
+
+          // 文件夹层级面包屑与返回上一级栏（无搜索词时展示当前目录位置）
+          if (vs.kind == _ComposerTriggerKind.at &&
+              vs.browseLabel != null &&
+              vs.searchQuery.isEmpty) ...[
+            Container(height: 0.6, color: tokens.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+              child: Row(
+                children: [
+                  if (vs.canNavigateUp)
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: vs.onNavigateUp,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surfaceSecondary,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.chevron_back,
+                                size: 11.5,
+                                color: tokens.accent,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                isZh ? '上一级' : 'Up',
+                                style: TextStyle(
+                                  color: tokens.accent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: TextDecoration.none,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (vs.canNavigateUp) const SizedBox(width: 7),
+                  Icon(
+                    CupertinoIcons.folder_open,
+                    size: 12.5,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      vs.browseLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textSecondary,
+                        fontSize: 11.5,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w500,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           Container(height: 0.6, color: tokens.borderSubtle),
-          if (items.isEmpty)
+          if (vs.items.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
               child: Text(
-                emptyHint,
+                vs.emptyHint,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: tokens.textTertiary,
@@ -2567,102 +3160,119 @@ class _QuickCommandOverlaySurface extends StatelessWidget {
             )
           else
             Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(5),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < items.length; i++) ...[
-                      if (items[i].dividerBefore)
-                        Container(
-                          height: 0.6,
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
+              child: CupertinoScrollbar(
+                controller: _scrollController,
+                thumbVisibility: true,
+                child: ListView.builder(
+                  controller: _scrollController,
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(5),
+                  itemCount: vs.items.length,
+                  itemBuilder: (_, i) {
+                    final item = vs.items[i];
+                    final isHighlighted = i == vs.selectedIndex;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (item.dividerBefore)
+                          Container(
+                            height: 0.6,
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            color: tokens.borderSubtle,
                           ),
-                          color: tokens.borderSubtle,
-                        ),
-                      MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        onEnter: (_) => onHoverIndex(i),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onSelect(items[i]),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 6.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: i == selectedIndex
-                                  ? tokens.surfaceHover
-                                  : CupertinoColors.transparent,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  items[i].icon,
-                                  size: 14.5,
-                                  color: items[i].isSelected ||
-                                          i == selectedIndex
-                                      ? tokens.accent
-                                      : tokens.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        items[i].title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: items[i].isSelected
-                                              ? tokens.accent
-                                              : tokens.textPrimary,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
-                                      if (items[i].subtitle != null &&
-                                          items[i].subtitle!.isNotEmpty) ...[
-                                        const SizedBox(height: 1.5),
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          onEnter: (_) => vs.onHoverIndex(i),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => vs.onSelect(item),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 6.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isHighlighted
+                                    ? tokens.surfaceHover
+                                    : CupertinoColors.transparent,
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    item.icon,
+                                    size: 14.5,
+                                    color: item.isFolder ||
+                                            item.isSelected ||
+                                            isHighlighted
+                                        ? tokens.accent
+                                        : tokens.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
                                         Text(
-                                          items[i].subtitle!,
+                                          item.title,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            color: tokens.textTertiary,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w400,
+                                            color: item.isSelected
+                                                ? tokens.accent
+                                                : tokens.textPrimary,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
                                             decoration: TextDecoration.none,
                                           ),
                                         ),
+                                        if (item.subtitle != null &&
+                                            item.subtitle!.isNotEmpty) ...[
+                                          const SizedBox(height: 1.5),
+                                          Text(
+                                            item.subtitle!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: tokens.textTertiary,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w400,
+                                              decoration: TextDecoration.none,
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
-                                ),
-                                if (items[i].isSelected) ...[
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    CupertinoIcons.checkmark_alt,
-                                    size: 13.5,
-                                    color: tokens.accent,
-                                  ),
+                                  if (item.isFolder) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      CupertinoIcons.chevron_right,
+                                      size: 12,
+                                      color: tokens.textTertiary,
+                                    ),
+                                  ] else if (item.isSelected) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      CupertinoIcons.checkmark_alt,
+                                      size: 13.5,
+                                      color: tokens.accent,
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ],
+                      ],
+                    );
+                  },
                 ),
               ),
             ),

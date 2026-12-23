@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/database_providers.dart';
+import '../../../core/storage/folder_bookmark_service.dart';
 
 const _uuid = Uuid();
 
@@ -212,11 +213,20 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
-        return decoded
+        final workspaces = decoded
             .whereType<Map<String, dynamic>>()
             .map(ChatWorkspace.fromJson)
             .where((w) => w.name.trim().isNotEmpty)
             .toList();
+        final allDirs = [for (final w in workspaces) ...w.directoryPaths];
+        if (allDirs.isNotEmpty) {
+          Future.microtask(
+            () => ref
+                .read(folderBookmarkServiceProvider)
+                .ensureAccessAll(allDirs),
+          );
+        }
+        return workspaces;
       }
     } catch (_) {}
     return const [];
@@ -244,6 +254,10 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
     final next = [...state, ws];
     state = next;
     await _persist(next);
+    final bookmarks = ref.read(folderBookmarkServiceProvider);
+    for (final dir in mergedDirs) {
+      await bookmarks.saveBookmarkForPath(dir);
+    }
     return ws;
   }
 
@@ -255,6 +269,10 @@ class WorkspacesNotifier extends Notifier<List<ChatWorkspace>> {
     ];
     state = next;
     await _persist(next);
+    final bookmarks = ref.read(folderBookmarkServiceProvider);
+    for (final dir in updated.directoryPaths) {
+      await bookmarks.saveBookmarkForPath(dir);
+    }
   }
 
   /// 为指定工作区追加一个关联本地文件夹（自动去重）
@@ -324,13 +342,27 @@ final workspacesProvider =
       WorkspacesNotifier.new,
     );
 
-/// 当前选中的工作区 ID（`null` 表示处于全局默认主页）
+/// 当前选中的工作区 ID（`null` 表示处于全局默认主页，持久化于 SharedPreferences）
 class ActiveWorkspaceIdNotifier extends Notifier<String?> {
+  static const String _prefKey = 'gomao_active_workspace_id_v1';
+
   @override
-  String? build() => null;
+  String? build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final saved = prefs.getString(_prefKey);
+    if (saved == null || saved.isEmpty) return null;
+    final workspaces = ref.read(workspacesProvider);
+    return workspaces.any((w) => w.id == saved) ? saved : null;
+  }
 
   void select(String? workspaceId) {
     state = workspaceId;
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (workspaceId == null || workspaceId.isEmpty) {
+      prefs.remove(_prefKey);
+    } else {
+      prefs.setString(_prefKey, workspaceId);
+    }
   }
 }
 

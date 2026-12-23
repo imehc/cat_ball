@@ -833,12 +833,24 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
   }
 
   /// 编辑某条历史用户消息并重发（完整保留原消息及其历史回答分支，创建新兄弟版本 `< 2 / 2 >`）
+  ///
+  /// [keptAttachmentIds] 为 `null` 时默认保留原消息全部附件；传入列表时仅保留用户勾选保留的附件 ID。
   Future<void> editAndResendUserMessage(
     MessageEntity userMessage,
-    String newText,
-  ) async {
+    String newText, {
+    List<String>? keptAttachmentIds,
+  }) async {
     final trimmed = newText.trim();
-    if (trimmed.isEmpty) return;
+    final oldAttachments = await ref
+        .read(appDatabaseProvider)
+        .attachmentDao
+        .getAttachmentsByMessage(userMessage.id);
+    final retainedAttachments = keptAttachmentIds == null
+        ? oldAttachments
+        : oldAttachments
+              .where((a) => keptAttachmentIds.contains(a.id))
+              .toList();
+    if (trimmed.isEmpty && retainedAttachments.isEmpty) return;
 
     final conversationId = userMessage.conversationId;
     if (isStreaming(conversationId)) return;
@@ -870,14 +882,11 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       messageId: userMessage.id,
     );
 
-    // 创建全新用户消息兄弟节点，并复用原消息的附件元数据
+    // 创建全新用户消息兄弟节点，并按用户编辑状态复用保留的附件元数据
     final newUserMessageId = _uuid.v4();
-    final oldAttachments = await db.attachmentDao.getAttachmentsByMessage(
-      userMessage.id,
-    );
     final clonedAttachmentBlocks = <AttachmentBlock>[];
     final clonedAttachmentCompanions = <AttachmentsCompanion>[];
-    for (final att in oldAttachments) {
+    for (final att in retainedAttachments) {
       final clonedAttId = _uuid.v4();
       clonedAttachmentBlocks.add(
         AttachmentBlock(
@@ -904,7 +913,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     final newBlocks = <MessageBlock>[
       ...clonedAttachmentBlocks,
-      TextBlock(text: trimmed),
+      if (trimmed.isNotEmpty) TextBlock(text: trimmed),
     ];
     await db.messageDao.upsertMessage(
       MessagesCompanion.insert(

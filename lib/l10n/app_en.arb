@@ -79,7 +79,7 @@
   "copy": "Copy",
   "copied": "Copied",
   "untitledChat": "New Chat",
-  "inputPlaceholder": "Type a message... (/ skills, @ files)",
+  "inputPlaceholder": "Type a message... (/ skills, @ context)",
   "assistantFallbackName": "Assistant",
   "addProvider": "Add Provider",
   "editProvider": "Edit Provider",

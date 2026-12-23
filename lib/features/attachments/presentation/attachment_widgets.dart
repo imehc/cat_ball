@@ -4,12 +4,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../shared/extensions/context_extensions.dart';
+import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../chat/domain/message_block.dart';
 import '../application/file_processor.dart';
 
@@ -46,7 +48,7 @@ final pendingAttachmentsProvider =
       PendingAttachmentsNotifier.new,
     );
 
-/// 输入框上方的待发送附件预览条（图片缩略图 + 文档芯片，点击可预览大图/文本或一键移除）
+/// 输入框上方的紧凑待发送附件胶囊条（参考现代桌面端轻量胶囊形态，点击预览、右侧一键移除）
 class DraftAttachmentStrip extends StatelessWidget {
   const DraftAttachmentStrip({
     super.key,
@@ -61,27 +63,28 @@ class DraftAttachmentStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (attachments.isEmpty) return const SizedBox.shrink();
 
-    return SizedBox(
-      height: 68,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(bottom: 8),
-        itemCount: attachments.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final item = attachments[index];
-          return _DraftAttachmentItem(
-            attachment: item,
-            onRemove: () => onRemove(item.id),
-          );
-        },
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final item in attachments)
+            DraftAttachmentPill(
+              key: ValueKey(item.id),
+              attachment: item,
+              onRemove: () => onRemove(item.id),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _DraftAttachmentItem extends StatelessWidget {
-  const _DraftAttachmentItem({
+/// 单个待发送附件的紧凑胶囊标签（支持行内与输入框同行混排或独立 Wrap 排布）
+class DraftAttachmentPill extends HookWidget {
+  const DraftAttachmentPill({
+    super.key,
     required this.attachment,
     required this.onRemove,
   });
@@ -91,12 +94,29 @@ class _DraftAttachmentItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hovered = useState(false);
     final tokens = context.tokens;
+    final ext = p.extension(attachment.fileName).toLowerCase();
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        GestureDetector(
+    final pillBg = hovered.value
+        ? Color.alphaBlend(
+            tokens.accent.withValues(alpha: context.isDark ? 0.2 : 0.14),
+            tokens.surfaceSecondary,
+          )
+        : Color.alphaBlend(
+            tokens.accent.withValues(alpha: context.isDark ? 0.13 : 0.08),
+            tokens.surfaceSecondary,
+          );
+
+    return DesktopTooltip(
+      message:
+          '${attachment.fileName} (${TextUtils.formatFileSize(attachment.sizeBytes)})',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => hovered.value = true,
+        onExit: (_) => hovered.value = false,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: () {
             if (attachment.isImage) {
               showImageLightbox(
@@ -112,98 +132,127 @@ class _DraftAttachmentItem extends StatelessWidget {
               );
             }
           },
-          child: attachment.isImage
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  child: Image.memory(
-                    attachment.bytes,
-                    width: 60,
-                    height: 60,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _fallbackTile(tokens),
-                  ),
-                )
-              : Container(
-                  width: 156,
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    border: Border.all(color: tokens.borderSubtle, width: 0.8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        attachment.isPdf
-                            ? CupertinoIcons.doc_richtext
-                            : CupertinoIcons.doc_text,
-                        size: 20,
-                        color: tokens.accent,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              attachment.fileName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: tokens.textPrimary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              TextUtils.formatFileSize(attachment.sizeBytes),
-                              style: TextStyle(
-                                color: tokens.textTertiary,
-                                fontSize: 10.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            constraints: const BoxConstraints(maxWidth: 224),
+            padding: const EdgeInsets.fromLTRB(7, 4, 5, 4),
+            decoration: BoxDecoration(
+              color: pillBg,
+              borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+              border: Border.all(
+                color: tokens.accent.withValues(
+                  alpha: context.isDark ? 0.24 : 0.16,
+                ),
+                width: 0.7,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildLeadingIcon(tokens, ext),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    attachment.fileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.textPrimary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-        ),
-        Positioned(
-          top: -5,
-          right: -5,
-          child: GestureDetector(
-            onTap: onRemove,
-            child: Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                color: tokens.textPrimary.withValues(alpha: 0.85),
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Icon(CupertinoIcons.xmark, size: 11, color: tokens.canvas),
+                const SizedBox(width: 4),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onRemove,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      CupertinoIcons.xmark,
+                      size: 11.5,
+                      color: tokens.textTertiary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _fallbackTile(AppTokens tokens) {
-    return Container(
-      width: 60,
-      height: 60,
-      color: tokens.surfaceSecondary,
-      alignment: Alignment.center,
-      child: Icon(CupertinoIcons.photo, size: 22, color: tokens.textTertiary),
-    );
+  Widget _buildLeadingIcon(AppTokens tokens, String ext) {
+    if (attachment.isImage) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: Image.memory(
+          attachment.bytes,
+          width: 18,
+          height: 18,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) =>
+              Icon(CupertinoIcons.photo, size: 14, color: tokens.accent),
+        ),
+      );
+    }
+    if (ext == '.md' || ext == '.markdown') {
+      return Container(
+        width: 17,
+        height: 17,
+        decoration: BoxDecoration(
+          color: const Color(0xFF0D9488),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        alignment: Alignment.center,
+        child: const Text(
+          'M',
+          style: TextStyle(
+            color: CupertinoColors.white,
+            fontSize: 10,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+            decoration: TextDecoration.none,
+          ),
+        ),
+      );
+    }
+    if (attachment.isPdf) {
+      return const Icon(
+        CupertinoIcons.doc_richtext,
+        size: 14.5,
+        color: Color(0xFFDC2626),
+      );
+    }
+    const codeExts = {
+      '.dart',
+      '.ts',
+      '.tsx',
+      '.js',
+      '.jsx',
+      '.py',
+      '.rs',
+      '.go',
+      '.swift',
+      '.kt',
+      '.java',
+      '.json',
+      '.yaml',
+      '.yml',
+      '.sh',
+      '.css',
+      '.html',
+    };
+    if (codeExts.contains(ext)) {
+      return Icon(
+        CupertinoIcons.chevron_left_slash_chevron_right,
+        size: 14,
+        color: tokens.accent,
+      );
+    }
+    return Icon(CupertinoIcons.doc_text, size: 14.5, color: tokens.accent);
   }
 }
 
