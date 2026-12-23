@@ -5,26 +5,15 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../core/database/app_database.dart';
+import '../../../../core/utils/text_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import '../../application/chat_controller.dart';
 import '../../domain/conversation_parameters.dart';
 
-/// 将 Token 数量格式化为紧凑人类可读字符串（如 `12.4K`、`128K`、`1M`）
-String formatCompactTokens(int tokens) {
-  if (tokens >= 1000000) {
-    final m = tokens / 1000000;
-    return m == m.roundToDouble() ? '${m.round()}M' : '${m.toStringAsFixed(1)}M';
-  }
-  if (tokens >= 1000) {
-    final k = tokens / 1000;
-    return k >= 100 || k == k.roundToDouble()
-        ? '${k.round()}K'
-        : '${k.toStringAsFixed(1)}K';
-  }
-  return '$tokens';
-}
+/// 将 Token 数量格式化为紧凑人类可读字符串（如 `12.4k`、`128k`、`1m`）
+String formatCompactTokens(int tokens) => TextUtils.formatCompactTokens(tokens);
 
 /// 弹出「上下文与用量」面板（桌面端传入 [anchorKey] 时贴合锚点弹出，不含权限模式与助手预设）
 Future<void> showConversationSettingsDialog({

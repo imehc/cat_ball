@@ -10,11 +10,11 @@ import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import 'latex_syntax.dart';
 
-/// Gomao（戈矛）增强型 Markdown 渲染组件
+/// Gomao（戈矛）增强型 Markdown 渲染组件（内置 AST 解析结果缓存，避免悬浮/滚动父级重建时重复解析）
 ///
 /// 统一封装浅色/深色排版令牌、完整 4 种 LaTeX 公式语法（`$`、`$$`、`\(...\)`、`\[...\]`）、
 /// 可点击外部链接、横向可滚表格，以及带语言标题栏与一键复制按钮的现代代码块卡片。
-class GomaoMarkdownBody extends StatelessWidget {
+class GomaoMarkdownBody extends StatefulWidget {
   const GomaoMarkdownBody({
     super.key,
     required this.data,
@@ -32,19 +32,43 @@ class GomaoMarkdownBody extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) {
-    if (data.isEmpty) return const SizedBox.shrink();
+  State<GomaoMarkdownBody> createState() => _GomaoMarkdownBodyState();
+}
 
+class _GomaoMarkdownBodyState extends State<GomaoMarkdownBody> {
+  static final MarkdownGenerator _generator = MarkdownGenerator(
+    generators: [gomaoLatexGenerator],
+    inlineSyntaxList: [GomaoLatexSyntax()],
+  );
+
+  List<Widget>? _cachedWidgets;
+  String? _cachedData;
+  bool? _cachedCompact;
+  TextStyle? _cachedTextStyle;
+  bool? _cachedIsDark;
+  Color? _cachedAccent;
+
+  List<Widget> _resolveWidgets(BuildContext context) {
     final tokens = context.tokens;
+    final isDark = context.isDark;
+    if (_cachedWidgets != null &&
+        _cachedData == widget.data &&
+        _cachedCompact == widget.compact &&
+        _cachedTextStyle == widget.textStyle &&
+        _cachedIsDark == isDark &&
+        _cachedAccent == tokens.accent) {
+      return _cachedWidgets!;
+    }
+
     final baseStyle =
-        textStyle ??
+        widget.textStyle ??
         TextStyle(
           color: tokens.textPrimary,
-          fontSize: compact ? 13.5 : 15,
-          height: compact ? 1.55 : 1.65,
+          fontSize: widget.compact ? 13.5 : 15,
+          height: widget.compact ? 1.55 : 1.65,
         );
 
-    final baseConfig = context.isDark
+    final baseConfig = isDark
         ? MarkdownConfig.darkConfig
         : MarkdownConfig.defaultConfig;
 
@@ -53,21 +77,21 @@ class GomaoMarkdownBody extends StatelessWidget {
         PConfig(textStyle: baseStyle),
         H1Config(
           style: baseStyle.copyWith(
-            fontSize: compact ? 16.5 : 21,
+            fontSize: widget.compact ? 16.5 : 21,
             fontWeight: FontWeight.w700,
             height: 1.35,
           ),
         ),
         H2Config(
           style: baseStyle.copyWith(
-            fontSize: compact ? 15.5 : 18.5,
+            fontSize: widget.compact ? 15.5 : 18.5,
             fontWeight: FontWeight.w700,
             height: 1.35,
           ),
         ),
         H3Config(
           style: baseStyle.copyWith(
-            fontSize: compact ? 14.5 : 16.5,
+            fontSize: widget.compact ? 14.5 : 16.5,
             fontWeight: FontWeight.w600,
             height: 1.35,
           ),
@@ -88,7 +112,7 @@ class GomaoMarkdownBody extends StatelessWidget {
         CodeConfig(
           style: TextStyle(
             fontFamily: 'monospace',
-            fontSize: compact ? 12.5 : 13.5,
+            fontSize: widget.compact ? 12.5 : 13.5,
             color: tokens.textPrimary,
             backgroundColor: tokens.surfaceSecondary,
           ),
@@ -105,7 +129,7 @@ class GomaoMarkdownBody extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           textStyle: TextStyle(
             fontFamily: 'monospace',
-            fontSize: compact ? 12.5 : 13.2,
+            fontSize: widget.compact ? 12.5 : 13.2,
             height: 1.5,
             color: tokens.textPrimary,
           ),
@@ -124,15 +148,24 @@ class GomaoMarkdownBody extends StatelessWidget {
       ],
     );
 
-    final widgets = MarkdownGenerator(
-      generators: [gomaoLatexGenerator],
-      inlineSyntaxList: [GomaoLatexSyntax()],
-    ).buildWidgets(data, config: config);
+    final built = _generator.buildWidgets(widget.data, config: config);
+    _cachedWidgets = built;
+    _cachedData = widget.data;
+    _cachedCompact = widget.compact;
+    _cachedTextStyle = widget.textStyle;
+    _cachedIsDark = isDark;
+    _cachedAccent = tokens.accent;
+    return built;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.data.isEmpty) return const SizedBox.shrink();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
-      children: widgets,
+      children: _resolveWidgets(context),
     );
   }
 }

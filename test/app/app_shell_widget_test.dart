@@ -2,6 +2,8 @@ import 'package:cat_ball/app/app.dart';
 import 'package:cat_ball/core/database/app_database.dart';
 import 'package:cat_ball/core/database/database_providers.dart';
 import 'package:cat_ball/core/storage/secure_storage.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/shared/widgets/desktop_title_bar.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -76,7 +78,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('尚未配置模型'), findsOneWidget);
-    expect(find.byType(CupertinoNavigationBar), findsOneWidget);
+    expect(
+      find.byType(
+        PlatformUtils.isDesktop ? DesktopTitleBar : CupertinoNavigationBar,
+      ),
+      findsOneWidget,
+    );
 
     // 点击导航栏左侧图标打开抽屉
     await tester.tap(find.byIcon(CupertinoIcons.sidebar_left));

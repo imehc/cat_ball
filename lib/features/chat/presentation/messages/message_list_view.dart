@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import '../../../../core/utils/platform_utils.dart';
 import '../../../../core/utils/text_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
+import '../../../../shared/widgets/file_diff_preview.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import '../../../attachments/presentation/attachment_widgets.dart';
 import '../../../providers/application/provider_service.dart';
@@ -101,24 +103,79 @@ class MessageListView extends HookConsumerWidget {
       }
     }
 
+    final lastPixels = useRef<double>(0.0);
+    final isProgrammaticScroll = useRef(false);
+    final outlineThrottleTimer = useRef<Timer?>(null);
+    final measuredHeights = useRef<Map<String, double>>({});
+
+    useEffect(() {
+      return () {
+        outlineThrottleTimer.value?.cancel();
+        outlineThrottleTimer.value = null;
+      };
+    }, const []);
+
+    void recordMountedItemHeights() {
+      for (final node in activePath) {
+        final ctx = itemKeysRef.value[node.message.id]?.currentContext;
+        final box = ctx?.findRenderObject() as RenderBox?;
+        if (box != null && box.hasSize && box.size.height > 0) {
+          measuredHeights.value[node.message.id] = box.size.height;
+        }
+      }
+    }
+
+    void scheduleOutlineSync() {
+      if (isProgrammaticScroll.value) return;
+      if (outlineThrottleTimer.value != null) return;
+      outlineThrottleTimer.value = Timer(
+        const Duration(milliseconds: 80),
+        () {
+          outlineThrottleTimer.value = null;
+          recordMountedItemHeights();
+          updateActiveOutlineItem();
+        },
+      );
+    }
+
+    void scrollToBottomIfPinned() {
+      if (!autoScrollEnabled.value || !scrollController.hasClients) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!autoScrollEnabled.value || !scrollController.hasClients) return;
+        final maxExtent = scrollController.position.maxScrollExtent;
+        if (scrollController.position.pixels < maxExtent) {
+          scrollController.jumpTo(maxExtent);
+          lastPixels.value = maxExtent;
+        }
+      });
+    }
+
     useEffect(() {
       void onScroll() {
         if (!scrollController.hasClients) return;
         final pos = scrollController.position;
         final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
         final nearBottom = distanceFromBottom <= 96;
-        if (autoScrollEnabled.value != nearBottom) {
-          autoScrollEnabled.value = nearBottom;
+        // 仅当用户主动向上滚离底部时才关闭自动滚底；内容自然增高导致 maxScrollExtent 变大时保持锁底
+        if (!isProgrammaticScroll.value) {
+          if (nearBottom) {
+            if (!autoScrollEnabled.value) autoScrollEnabled.value = true;
+          } else if (pos.pixels < lastPixels.value - 2) {
+            if (autoScrollEnabled.value) autoScrollEnabled.value = false;
+          }
         }
-        final shouldShow = distanceFromBottom > 180;
+        lastPixels.value = pos.pixels;
+
+        final shouldShow = !autoScrollEnabled.value && distanceFromBottom > 180;
         if (showScrollToBottom.value != shouldShow) {
           showScrollToBottom.value = shouldShow;
         }
-        updateActiveOutlineItem();
+        scheduleOutlineSync();
       }
 
       scrollController.addListener(onScroll);
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        recordMountedItemHeights();
         updateActiveOutlineItem();
       });
       return () => scrollController.removeListener(onScroll);
@@ -126,14 +183,12 @@ class MessageListView extends HookConsumerWidget {
 
     final streamLengthKey =
         (streamingMessage?.thinkingText.length ?? 0) +
-        (streamingMessage?.contentText.length ?? 0);
+        (streamingMessage?.contentText.length ?? 0) +
+        (streamingMessage?.toolCalls.length ?? 0) * 1000 +
+        (streamingMessage?.toolResults.length ?? 0) * 1000 +
+        (streamingMessage?.orderedBlocks.length ?? 0) * 500;
     useEffect(() {
-      if (!autoScrollEnabled.value) return null;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!scrollController.hasClients) return;
-        scrollController.jumpTo(scrollController.position.maxScrollExtent);
-        updateActiveOutlineItem();
-      });
+      scrollToBottomIfPinned();
       return null;
     }, [activePath.length, streamLengthKey, conversationId]);
 
@@ -143,90 +198,175 @@ class MessageListView extends HookConsumerWidget {
       if (!scrollController.hasClients) return;
       scrollController.animateTo(
         scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 240),
+        duration: const Duration(milliseconds: 280),
         curve: Curves.easeOutCubic,
       );
     }
 
+    /// 计算已挂载目标项相对于视口顶部的精确目标滚动偏移量
+    double? resolveExactOffset(String messageId) {
+      if (!scrollController.hasClients) return null;
+      final viewportBox =
+          viewportKey.currentContext?.findRenderObject() as RenderBox?;
+      final itemBox =
+          itemKeysRef.value[messageId]?.currentContext?.findRenderObject()
+              as RenderBox?;
+      if (viewportBox == null ||
+          !viewportBox.attached ||
+          itemBox == null ||
+          !itemBox.attached) {
+        return null;
+      }
+      final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+      final itemTop = itemBox.localToGlobal(Offset.zero).dy;
+      final desiredTopMargin = 20.0;
+      final rawTarget =
+          scrollController.offset + (itemTop - viewportTop) - desiredTopMargin;
+      return rawTarget.clamp(0.0, scrollController.position.maxScrollExtent);
+    }
+
+    /// 基于实测历史项高度估算未挂载项的目标偏移量，避免按条数比例严重过冲导致先滚到底再弹回
+    double estimateTargetOffset(int targetIndex) {
+      final maxExtent = scrollController.position.maxScrollExtent;
+      if (activePath.isEmpty || targetIndex <= 0) return 0.0;
+      if (targetIndex >= activePath.length - 1) return maxExtent;
+
+      recordMountedItemHeights();
+      final heights = measuredHeights.value;
+      final avgHeight = heights.isEmpty
+          ? (maxExtent / activePath.length.clamp(1, 999999)).clamp(90.0, 420.0)
+          : (heights.values.reduce((a, b) => a + b) / heights.length).clamp(
+              80.0,
+              460.0,
+            );
+
+      var sumBefore = 0.0;
+      for (var i = 0; i < targetIndex; i++) {
+        sumBefore += heights[activePath[i].message.id] ?? avgHeight;
+      }
+      var sumTotal = sumBefore;
+      for (var i = targetIndex; i < activePath.length; i++) {
+        sumTotal += heights[activePath[i].message.id] ?? avgHeight;
+      }
+      if (sumTotal <= 0) return 0.0;
+      return ((sumBefore / sumTotal) * maxExtent).clamp(0.0, maxExtent);
+    }
+
     Future<void> jumpToMessage(String messageId) async {
+      if (!scrollController.hasClients || activePath.isEmpty) return;
       autoScrollEnabled.value = false;
       activeUserMsgId.value = messageId;
+      isProgrammaticScroll.value = true;
 
-      final existingCtx = itemKeysRef.value[messageId]?.currentContext;
-      if (existingCtx != null) {
-        await Scrollable.ensureVisible(
-          existingCtx,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-          alignment: 0.08,
-        );
-        return;
-      }
-
-      // 目标消息尚未在当前可视窗口构建时，先按序号比例快速跳转后再精确对齐
-      if (!scrollController.hasClients || activePath.isEmpty) return;
-      final idx = activePath.indexWhere((n) => n.message.id == messageId);
-      if (idx == -1) return;
-      final ratio = idx / activePath.length.clamp(1, 999999);
-      final targetOffset = (scrollController.position.maxScrollExtent * ratio)
-          .clamp(0.0, scrollController.position.maxScrollExtent);
-      scrollController.jumpTo(targetOffset);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = itemKeysRef.value[messageId]?.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            duration: const Duration(milliseconds: 220),
+      try {
+        // 1. 目标已在可视区/缓存区内：一次直接平滑滚动到精确位置，绝不跳变也不回弹
+        final directOffset = resolveExactOffset(messageId);
+        if (directOffset != null) {
+          await scrollController.animateTo(
+            directOffset,
+            duration: const Duration(milliseconds: 300),
             curve: Curves.easeOutCubic,
-            alignment: 0.08,
+          );
+          return;
+        }
+
+        // 2. 目标暂未构建：基于实测高度平滑滚动至估算位置，构建完成后再按需轻柔微调
+        final idx = activePath.indexWhere((n) => n.message.id == messageId);
+        if (idx == -1) return;
+        final estimated = estimateTargetOffset(idx);
+        await scrollController.animateTo(
+          estimated,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+
+        // 等待新视口内的目标卡片挂载完成后检查是否需要小幅精准对齐
+        await WidgetsBinding.instance.endOfFrame;
+        if (!scrollController.hasClients) return;
+        final refined = resolveExactOffset(messageId);
+        if (refined != null && (refined - scrollController.offset).abs() > 16) {
+          await scrollController.animateTo(
+            refined,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
           );
         }
-      });
+      } finally {
+        isProgrammaticScroll.value = false;
+        if (scrollController.hasClients) {
+          lastPixels.value = scrollController.offset;
+        }
+      }
     }
 
     final totalCount = activePath.length + (streamingMessage != null ? 1 : 0);
     final showOutlineRail =
         userNodes.isNotEmpty && MediaQuery.sizeOf(context).width >= 600;
+    final listPadding = EdgeInsets.fromLTRB(
+      16,
+      16,
+      showOutlineRail ? 40 : 16,
+      24,
+    );
 
+    Widget buildMessageRow(int index) {
+      Widget item;
+      Key? itemKey;
+      if (index < activePath.length) {
+        final node = activePath[index];
+        itemKey = keyForMessage(node.message.id);
+        item = node.message.role == 'user'
+            ? _UserMessageTile(node: node)
+            : _AssistantMessageTile(node: node);
+      } else {
+        item = _StreamingAssistantTile(
+          streaming: streamingMessage!,
+          onContentGrow: scrollToBottomIfPinned,
+        );
+      }
+
+      return RepaintBoundary(
+        child: Center(
+          key: itemKey,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppBreakpoints.maxReadingWidth,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: item,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 常规长度对话（<= 80 条消息）使用 SingleChildScrollView + Column + RepaintBoundary：
+    // 1. maxScrollExtent 始终 100% 精确，向后滚动与大纲跳转彻底杜绝 Sliver 估算过冲导致的短暂白屏与回弹；
+    // 2. GomaoMarkdownBody 已内置 AST 缓存且每条消息隔离 RepaintBoundary，滚动全程 GPU 图层合成丝滑流畅。
+    // 超长对话（> 80 条）自动切回懒加载 ListView.builder 兼顾内存占用。
     final listView = CupertinoScrollbar(
       controller: scrollController,
-      child: ListView.builder(
-        key: viewportKey,
-        controller: scrollController,
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          showOutlineRail ? 40 : 16,
-          24,
-        ),
-        itemCount: totalCount,
-        itemBuilder: (context, index) {
-          Widget item;
-          Key? itemKey;
-          if (index < activePath.length) {
-            final node = activePath[index];
-            itemKey = keyForMessage(node.message.id);
-            item = node.message.role == 'user'
-                ? _UserMessageTile(node: node)
-                : _AssistantMessageTile(node: node);
-          } else {
-            item = _StreamingAssistantTile(streaming: streamingMessage!);
-          }
-
-          return Center(
-            key: itemKey,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppBreakpoints.maxReadingWidth,
+      child: totalCount <= 80
+          ? SingleChildScrollView(
+              key: viewportKey,
+              controller: scrollController,
+              padding: listPadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < totalCount; i++) buildMessageRow(i),
+                ],
               ),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 20),
-                child: item,
-              ),
+            )
+          : ListView.builder(
+              key: viewportKey,
+              controller: scrollController,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+              padding: listPadding,
+              itemCount: totalCount,
+              itemBuilder: (context, index) => buildMessageRow(index),
             ),
-          );
-        },
-      ),
     );
 
     return Stack(
@@ -654,10 +794,14 @@ class _UserMessageTile extends HookConsumerWidget {
     final l10n = context.l10n;
     final blocks = decodeMessageBlocks(message.blocksJson);
     final attachments = blocks.whereType<AttachmentBlock>().toList();
+    final skillBlocks = blocks.whereType<SkillBlock>().toList();
     final text = blocks.whereType<TextBlock>().map((b) => b.text).join('\n');
     final editController = useTextEditingController(text: text);
     final keptAttachmentIds = useState<List<String>>(
       attachments.map((a) => a.attachmentId).toList(),
+    );
+    final keptSkillIds = useState<List<String>>(
+      skillBlocks.map((s) => s.skillId).toList(),
     );
 
     useEffect(() {
@@ -667,6 +811,7 @@ class _UserMessageTile extends HookConsumerWidget {
         keptAttachmentIds.value = attachments
             .map((a) => a.attachmentId)
             .toList();
+        keptSkillIds.value = skillBlocks.map((s) => s.skillId).toList();
       }
       return null;
     }, [editing.value, message.id]);
@@ -675,10 +820,18 @@ class _UserMessageTile extends HookConsumerWidget {
       for (final a in attachments)
         if (keptAttachmentIds.value.contains(a.attachmentId)) a,
     ];
+    final editingSkills = [
+      for (final s in skillBlocks)
+        if (keptSkillIds.value.contains(s.skillId)) s,
+    ];
 
     Future<void> handleSaveEdit() async {
       final next = editController.text.trim();
-      if (next.isEmpty && editingAttachments.isEmpty) return;
+      if (next.isEmpty &&
+          editingAttachments.isEmpty &&
+          editingSkills.isEmpty) {
+        return;
+      }
       editing.value = false;
       try {
         await ref
@@ -687,6 +840,7 @@ class _UserMessageTile extends HookConsumerWidget {
               message,
               next,
               keptAttachmentIds: keptAttachmentIds.value,
+              keptSkillIds: keptSkillIds.value,
             );
       } catch (e) {
         if (context.mounted) {
@@ -902,8 +1056,60 @@ class _UserMessageTile extends HookConsumerWidget {
                                     messageId: message.id,
                                     blocks: attachments,
                                   ),
-                                  if (text.isNotEmpty)
+                                  if (skillBlocks.isNotEmpty || text.isNotEmpty)
                                     const SizedBox(height: 8),
+                                ],
+                                if (skillBlocks.isNotEmpty) ...[
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 5,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      for (final sb in skillBlocks)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.accent.withValues(
+                                              alpha: 0.14,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              AppTokens.radiusPill,
+                                            ),
+                                            border: Border.all(
+                                              color: tokens.accent.withValues(
+                                                alpha: 0.34,
+                                              ),
+                                              width: 0.7,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                CupertinoIcons.sparkles,
+                                                size: 11.5,
+                                                color: tokens.accent,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                '/${sb.skillName}',
+                                                style: TextStyle(
+                                                  color: tokens.accent,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  if (text.isNotEmpty)
+                                    const SizedBox(height: 6),
                                 ],
                                 if (text.isNotEmpty)
                                   Text(
@@ -1096,8 +1302,8 @@ class _AssistantMessageTile extends HookConsumerWidget {
     final metaParts = <String>[
       if (message.promptTokens != null || message.completionTokens != null)
         l10n.tokensUsage(
-          message.promptTokens ?? 0,
-          message.completionTokens ?? 0,
+          TextUtils.formatCompactTokens(message.promptTokens ?? 0),
+          TextUtils.formatCompactTokens(message.completionTokens ?? 0),
         ),
       if (message.latencyMs != null && message.latencyMs! > 0)
         TextUtils.formatDurationMs(message.latencyMs!),
@@ -1262,9 +1468,13 @@ class _AssistantMessageTile extends HookConsumerWidget {
 
 /// 正在流式输出的 AI 回复气泡
 class _StreamingAssistantTile extends ConsumerWidget {
-  const _StreamingAssistantTile({required this.streaming});
+  const _StreamingAssistantTile({
+    required this.streaming,
+    this.onContentGrow,
+  });
 
   final StreamingMessageState streaming;
+  final VoidCallback? onContentGrow;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1324,6 +1534,7 @@ class _StreamingAssistantTile extends ConsumerWidget {
             isStreaming: true,
             isLastThinkingActive: streaming.isThinkingActive,
             activeThinkingStartedAt: streaming.thinkingStartedAt,
+            onStreamingContentGrow: onContentGrow,
           );
           if (rendered.isNotEmpty) return rendered;
           return <Widget>[
@@ -1368,6 +1579,7 @@ List<Widget> _buildChronologicalBlockWidgets({
   bool isStreaming = false,
   bool isLastThinkingActive = false,
   DateTime? activeThinkingStartedAt,
+  VoidCallback? onStreamingContentGrow,
 }) {
   final widgets = <Widget>[];
   final lastThinkingIdx = blocks.lastIndexWhere((b) => b is ThinkingBlock);
@@ -1406,6 +1618,7 @@ List<Widget> _buildChronologicalBlockWidgets({
                   ? _SmoothStreamingMarkdown(
                       key: ValueKey('smooth_text_$i'),
                       text: text,
+                      onContentGrow: onStreamingContentGrow,
                     )
                   : GomaoMarkdownBody(data: text),
             ),
@@ -1445,36 +1658,53 @@ List<Widget> _buildChronologicalBlockWidgets({
           );
         }
 
-      case ToolResultBlock() || AttachmentBlock() || CitationBlock() || ErrorBlock():
+      case ToolResultBlock() ||
+          AttachmentBlock() ||
+          SkillBlock() ||
+          CitationBlock() ||
+          ErrorBlock():
         i++;
     }
   }
   return widgets;
 }
 
-/// 自适应平滑打字机 Markdown 渲染器（在服务端 SSE 按段突发下发时平滑拆帧展现，兼顾 40fps 丝滑手感与不滞后追赶）
+/// 60fps 逐字流光 Markdown 渲染器（vsync 逐字平滑吐出 + 底部柔光呼吸流光条与光晕核心，兼顾酷炫动效与高帧率性能）
 class _SmoothStreamingMarkdown extends StatefulWidget {
-  const _SmoothStreamingMarkdown({super.key, required this.text});
+  const _SmoothStreamingMarkdown({
+    super.key,
+    required this.text,
+    this.onContentGrow,
+  });
 
   final String text;
+  final VoidCallback? onContentGrow;
 
   @override
   State<_SmoothStreamingMarkdown> createState() =>
       _SmoothStreamingMarkdownState();
 }
 
-class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
-  Timer? _timer;
+class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown>
+    with TickerProviderStateMixin {
+  late final AnimationController _auraCtrl;
+  Timer? _revealTimer;
+  double _cursorPos = 0;
   int _visibleLength = 0;
 
   @override
   void initState() {
     super.initState();
-    // 首批短片段直接平滑起跑，避免首字延迟
-    _visibleLength = widget.text.length <= 6
-        ? widget.text.length
-        : _safeAdvance(widget.text, 0, 4);
-    _ensureTimer();
+    _auraCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat();
+
+    if (widget.text.isNotEmpty) {
+      _visibleLength = _safeAdvance(widget.text, 0, 1);
+      _cursorPos = _visibleLength.toDouble();
+      _ensureRevealTimer();
+    }
   }
 
   @override
@@ -1482,8 +1712,9 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
     super.didUpdateWidget(oldWidget);
     if (widget.text.length < _visibleLength) {
       _visibleLength = widget.text.length;
+      _cursorPos = _visibleLength.toDouble();
     }
-    _ensureTimer();
+    _ensureRevealTimer();
   }
 
   /// 按 UTF-16 安全步进，避免截断 Emoji 或生僻汉字代理对
@@ -1498,54 +1729,132 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
     return next;
   }
 
-  void _ensureTimer() {
+  void _ensureRevealTimer() {
     if (_visibleLength >= widget.text.length) {
-      _timer?.cancel();
-      _timer = null;
+      _revealTimer?.cancel();
+      _revealTimer = null;
       return;
     }
-    if (_timer != null) return;
-    _timer = Timer.periodic(const Duration(milliseconds: 24), (_) {
+    if (_revealTimer != null) return;
+
+    // 16ms (~60fps) 逐字平滑步进：常规每帧 1 字，极大积压时平滑小幅提速，彻底杜绝大段突跳
+    _revealTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (!mounted) {
-        _timer?.cancel();
-        _timer = null;
+        _revealTimer?.cancel();
+        _revealTimer = null;
         return;
       }
       final targetLen = widget.text.length;
       final backlog = targetLen - _visibleLength;
       if (backlog <= 0) {
-        _timer?.cancel();
-        _timer = null;
+        _revealTimer?.cancel();
+        _revealTimer = null;
         return;
       }
-      final int step;
-      if (backlog <= 8) {
-        step = 2;
-      } else if (backlog <= 36) {
-        step = (backlog / 5).ceil();
-      } else if (backlog <= 140) {
-        step = (backlog / 4).ceil();
+
+      final double deltaPerFrame;
+      if (backlog <= 24) {
+        deltaPerFrame = 0.85; // ~53 字/秒，清晰可见的逐字流出感
+      } else if (backlog <= 90) {
+        deltaPerFrame = 1.25; // ~78 字/秒，丝滑流畅
+      } else if (backlog <= 220) {
+        deltaPerFrame = 2.0; // ~125 字/秒，大段平稳追赶
       } else {
-        step = (backlog / 3).ceil();
+        deltaPerFrame = (backlog / 60).clamp(2.5, 8.0);
       }
-      setState(() {
-        _visibleLength = _safeAdvance(widget.text, _visibleLength, step);
-      });
+
+      _cursorPos = math.min(targetLen.toDouble(), _cursorPos + deltaPerFrame);
+      final targetInt = _cursorPos.floor();
+      if (targetInt > _visibleLength) {
+        final nextLen = _safeAdvance(
+          widget.text,
+          _visibleLength,
+          targetInt - _visibleLength,
+        );
+        setState(() {
+          _visibleLength = nextLen;
+        });
+        widget.onContentGrow?.call();
+      }
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _revealTimer?.cancel();
+    _auraCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     final slice = _visibleLength >= widget.text.length
         ? widget.text
         : widget.text.substring(0, _visibleLength);
-    return GomaoMarkdownBody(data: slice);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GomaoMarkdownBody(data: slice),
+        const SizedBox(height: 6),
+        // 底部极光流光呼吸指示器（比普通光标更现代、丝滑且不打断 Markdown 排版）
+        AnimatedBuilder(
+          animation: _auraCtrl,
+          builder: (_, _) {
+            final t = _auraCtrl.value;
+            final pulse = (math.sin(t * 2 * math.pi) + 1) / 2;
+            final shimmerX = -1.2 + t * 2.4;
+            final orbColor = tokens.accent;
+            final auroraSecondary = context.isDark
+                ? const Color(0xFF38BDF8)
+                : const Color(0xFF0EA5E9);
+
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [auroraSecondary, orbColor],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: orbColor.withValues(alpha: 0.35 + pulse * 0.35),
+                        blurRadius: 6 + pulse * 6,
+                        spreadRadius: 0.5 + pulse * 1.5,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Container(
+                  width: 56,
+                  height: 3.5,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4),
+                    gradient: LinearGradient(
+                      begin: Alignment(shimmerX - 0.8, 0),
+                      end: Alignment(shimmerX + 0.8, 0),
+                      colors: [
+                        orbColor.withValues(alpha: 0.12),
+                        auroraSecondary.withValues(alpha: 0.75),
+                        orbColor.withValues(alpha: 0.9),
+                        orbColor.withValues(alpha: 0.12),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
   }
 }
 
@@ -1967,6 +2276,12 @@ class _ToolStepTimelineRow extends HookWidget {
     final isRunning = result == null;
     final isError = result?.isError ?? false;
     final desc = _describeToolCall(context, call);
+    final diffSnap = useMemoized(
+      () => result == null || isError
+          ? null
+          : WorkspaceFileChangeSnapshot.tryParse(result!.content),
+      [result?.content, isError],
+    );
 
     return IntrinsicHeight(
       child: Row(
@@ -2072,6 +2387,13 @@ class _ToolStepTimelineRow extends HookWidget {
                               ),
                             ] else
                               const Spacer(),
+                            if (diffSnap != null) ...[
+                              const SizedBox(width: 6),
+                              DiffStatsBadge(
+                                added: diffSnap.addedLines,
+                                removed: diffSnap.removedLines,
+                              ),
+                            ],
                             const SizedBox(width: 6),
                             _LiveDurationLabel(
                               isRunning: isRunning,
@@ -2121,11 +2443,25 @@ class _ToolCallCard extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final expanded = useState(false);
     final tokens = context.tokens;
     final isRunning = result == null;
     final isError = result?.isError ?? false;
     final desc = _describeToolCall(context, call);
+    final diffSnap = useMemoized(
+      () => result == null || isError
+          ? null
+          : WorkspaceFileChangeSnapshot.tryParse(result!.content),
+      [result?.content, isError],
+    );
+    final expanded = useState(diffSnap != null);
+    final userToggled = useRef(false);
+
+    useEffect(() {
+      if (diffSnap != null && !userToggled.value && !expanded.value) {
+        expanded.value = true;
+      }
+      return null;
+    }, [diffSnap != null]);
 
     return Container(
       width: double.infinity,
@@ -2150,7 +2486,10 @@ class _ToolCallCard extends HookWidget {
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => expanded.value = !expanded.value,
+              onTap: () {
+                userToggled.value = true;
+                expanded.value = !expanded.value;
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 11,
@@ -2210,6 +2549,13 @@ class _ToolCallCard extends HookWidget {
                       ),
                     ] else
                       const Spacer(),
+                    if (diffSnap != null) ...[
+                      const SizedBox(width: 8),
+                      DiffStatsBadge(
+                        added: diffSnap.addedLines,
+                        removed: diffSnap.removedLines,
+                      ),
+                    ],
                     const SizedBox(width: 8),
                     _LiveDurationLabel(
                       isRunning: isRunning,
@@ -2258,6 +2604,21 @@ class _ToolCallDetailBox extends StatelessWidget {
     final tokens = context.tokens;
     final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final isError = result?.isError ?? false;
+    final diffSnap = result == null || isError
+        ? null
+        : WorkspaceFileChangeSnapshot.tryParse(result!.content);
+
+    if (diffSnap != null) {
+      return FileDiffPreviewCard(
+        filePath: diffSnap.displayPath,
+        absolutePath: diffSnap.absolutePath,
+        beforeContent: diffSnap.beforeContent,
+        afterContent: diffSnap.afterContent,
+        existedBefore: diffSnap.existedBefore,
+        allowRevert: true,
+      );
+    }
+
     final formattedArgs = _prettyJsonOrRaw(call.argumentsJson);
 
     return Column(

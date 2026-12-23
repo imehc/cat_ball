@@ -51,7 +51,7 @@ class DesktopTitleBar extends StatelessWidget {
     final isMac = PlatformUtils.isMacOS;
     final showWinControls = showWindowControls && PlatformUtils.isWindows;
 
-    return Container(
+    final barContent = Container(
       height: AppBreakpoints.desktopTitleBarHeight,
       decoration: BoxDecoration(
         color: backgroundColor ?? tokens.canvas,
@@ -59,33 +59,29 @@ class DesktopTitleBar extends StatelessWidget {
             ? Border(bottom: BorderSide(color: tokens.borderSubtle, width: 0.6))
             : null,
       ),
-      child: Stack(
+      child: Row(
         children: [
-          // 底层铺满原生拖拽区域，仅在桌面隐藏标题栏模式下启用
-          if (PlatformUtils.isMacOS || PlatformUtils.isWindows)
-            Positioned.fill(
-              child: DragToMoveArea(child: const SizedBox.expand()),
-            ),
-          // 前景控件行
-          Row(
-            children: [
-              if (isMac && reserveMacTrafficLightSpace)
-                const SizedBox(width: AppBreakpoints.macTrafficLightInset),
-              const SizedBox(width: 8),
-              ?leading,
-              Expanded(
-                child: center == null
-                    ? const SizedBox.shrink()
-                    : Center(child: center),
-              ),
-              ?trailing,
-              if (showWinControls) const _DesktopWindowButtons(),
-              const SizedBox(width: 6),
-            ],
+          if (isMac && reserveMacTrafficLightSpace)
+            const SizedBox(width: AppBreakpoints.macTrafficLightInset),
+          const SizedBox(width: 8),
+          ?leading,
+          Expanded(
+            child: center == null
+                ? const SizedBox.expand()
+                : Center(child: center),
           ),
+          ?trailing,
+          if (showWinControls) const _DesktopWindowButtons(),
+          const SizedBox(width: 6),
         ],
       ),
     );
+
+    // 整条顶栏外层由 DragToMoveArea 接管，任意空闲区域按下拖动即可移动窗口、双击可缩放窗口，按钮点击仍正常优先响应
+    if (PlatformUtils.isMacOS || PlatformUtils.isWindows) {
+      return DragToMoveArea(child: barContent);
+    }
+    return barContent;
   }
 }
 

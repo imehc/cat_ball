@@ -311,6 +311,9 @@ class ConversationExportService {
               '- 📎 `$fileName` (${TextUtils.formatFileSize(sizeBytes)})',
             );
             buf.writeln();
+          case SkillBlock(:final skillName):
+            buf.writeln('- ✨ `/$skillName`');
+            buf.writeln();
           case CitationBlock(:final title, :final url):
             buf.writeln('- 🔗 [$title]($url)');
           case ErrorBlock(:final message):

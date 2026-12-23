@@ -30,6 +30,10 @@ sealed class MessageBlock {
         mimeType: json['mimeType'] as String? ?? 'application/octet-stream',
         sizeBytes: json['sizeBytes'] as int? ?? 0,
       ),
+      'skill' => SkillBlock(
+        skillId: json['skillId'] as String? ?? '',
+        skillName: json['skillName'] as String? ?? '',
+      ),
       'tool_call' => ToolCallBlock(
         callId: json['callId'] as String? ?? '',
         toolName: json['toolName'] as String? ?? '',
@@ -158,6 +162,36 @@ final class AttachmentBlock extends MessageBlock {
   @override
   int get hashCode =>
       Object.hash(type, attachmentId, fileName, mimeType, sizeBytes);
+}
+
+/// 用户主动调用的技能（Skill）标记块（持久化于用户消息内，用于气泡展示与单轮精准注入）
+final class SkillBlock extends MessageBlock {
+  const SkillBlock({required this.skillId, required this.skillName});
+
+  /// 技能唯一 ID（关联 `SkillConfig.id`）
+  final String skillId;
+
+  /// 技能展示名称
+  final String skillName;
+
+  @override
+  String get type => 'skill';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'skillId': skillId,
+    'skillName': skillName,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is SkillBlock &&
+      other.skillId == skillId &&
+      other.skillName == skillName;
+
+  @override
+  int get hashCode => Object.hash(type, skillId, skillName);
 }
 
 /// 模型发起的工具调用（Function Calling / MCP Tool Call）块
@@ -346,6 +380,8 @@ String extractPlainTextFromBlocks(List<MessageBlock> blocks) {
         parts.add(text.trim());
       case AttachmentBlock(:final fileName) when fileName.trim().isNotEmpty:
         parts.add(fileName.trim());
+      case SkillBlock(:final skillName) when skillName.trim().isNotEmpty:
+        parts.add('/${skillName.trim()}');
       case ErrorBlock(:final message) when message.trim().isNotEmpty:
         parts.add(message.trim());
       case CitationBlock(:final title) when title.trim().isNotEmpty:

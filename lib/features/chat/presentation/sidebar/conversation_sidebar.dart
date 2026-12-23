@@ -181,6 +181,14 @@ class ConversationSidebar extends HookConsumerWidget {
                 ],
               ),
             )
+          else if (PlatformUtils.isMacOS)
+            // 桌面窄屏抽屉形态下同样预留 macOS 红绿灯安全区并支持拖拽移动窗口
+            SizedBox(
+              height: AppBreakpoints.desktopTitleBarHeight,
+              child: DragToMoveArea(
+                child: const ColoredBox(color: CupertinoColors.transparent),
+              ),
+            )
           else
             const SizedBox(height: 8),
 
@@ -1138,6 +1146,11 @@ class _ConversationTile extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hovered = useState(false);
     final moreBtnKey = useMemoized(GlobalKey.new);
+    final isGeneratingTitle = ref.watch(
+      generatingTitleIdsProvider.select(
+        (ids) => ids.contains(conversation.id),
+      ),
+    );
     final tokens = context.tokens;
 
     final backgroundColor = isSelected
@@ -1203,7 +1216,12 @@ class _ConversationTile extends HookConsumerWidget {
                   ),
                 ),
               ),
-              if (isDesktopPane && hovered.value)
+              if (isGeneratingTitle)
+                const Padding(
+                  padding: EdgeInsets.only(left: 6),
+                  child: CupertinoActivityIndicator(radius: 6),
+                )
+              else if (isDesktopPane && hovered.value)
                 DesktopIconButton(
                   key: moreBtnKey,
                   icon: CupertinoIcons.ellipsis,
@@ -1247,6 +1265,11 @@ class _ConversationTile extends HookConsumerWidget {
         ),
     ];
 
+    final isGeneratingTitle = ref
+        .read(generatingTitleIdsProvider)
+        .contains(conversation.id);
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+
     final items = <DesktopMenuItem<String>>[
       DesktopMenuItem(
         value: 'pin',
@@ -1262,8 +1285,11 @@ class _ConversationTile extends HookConsumerWidget {
       ),
       DesktopMenuItem(
         value: 'ai_title',
-        label: l10n.regenerateTitle,
+        label: isGeneratingTitle
+            ? (isZh ? '正在生成标题…' : 'Generating title...')
+            : l10n.regenerateTitle,
         icon: CupertinoIcons.sparkles,
+        enabled: !isGeneratingTitle,
       ),
       if (workspaces.isNotEmpty)
         DesktopMenuItem<String>(
@@ -1370,6 +1396,11 @@ class _ConversationTile extends HookConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
+    if (ref
+        .read(generatingTitleIdsProvider)
+        .contains(conversation.id)) {
+      return;
+    }
     final l10n = context.l10n;
     try {
       final generated = await ref

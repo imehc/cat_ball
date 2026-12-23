@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -17,6 +18,7 @@ import '../../../../core/storage/folder_bookmark_service.dart';
 import '../../../../core/utils/platform_utils.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/desktop_popup_menu.dart';
+import '../../../../shared/widgets/file_diff_preview.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import '../../../attachments/application/attachment_picker_service.dart';
 import '../../../attachments/presentation/attachment_widgets.dart';
@@ -131,6 +133,10 @@ class ChatComposer extends HookConsumerWidget {
     final pendingApproval = convId == null
         ? null
         : ref.watch(pendingToolApprovalProvider)[convId];
+    final queuedMessages = convId == null
+        ? const <QueuedUserMessage>[]
+        : (ref.watch(queuedMessagesProvider)[convId] ??
+              const <QueuedUserMessage>[]);
     final messages = convId == null
         ? const <MessageEntity>[]
         : (ref.watch(conversationMessagesProvider(convId)).value ??
@@ -277,7 +283,10 @@ class ChatComposer extends HookConsumerWidget {
         ? (usedContextTokens / effectiveContextLimit).clamp(0.0, 1.0)
         : 0.0;
 
-    final canSend = hasText.value || pendingAttachments.isNotEmpty;
+    final canSend =
+        hasText.value ||
+        pendingAttachments.isNotEmpty ||
+        selectedSkills.isNotEmpty;
 
     Future<void> saveParams(ConversationParameters next) {
       return ref
@@ -790,23 +799,36 @@ class ChatComposer extends HookConsumerWidget {
       }
     }
 
-    Future<void> handleSend() async {
+    Future<void> handleSend({bool interrupt = false}) async {
       final text = controller.text.trim();
-      if (text.isEmpty && pendingAttachments.isEmpty) return;
+      final skillIds = selectedSkills.map((s) => s.id).toList();
+      if (text.isEmpty && pendingAttachments.isEmpty && skillIds.isEmpty) return;
       final attachments = ref
           .read(pendingAttachmentsProvider.notifier)
           .takeAll();
       controller.clear();
+      // 发送后立即清空输入框中已选技能标签（本轮技能已绑定到该条消息，不会残留污染后续消息）
+      if (currentParams.activeSkillIds.isNotEmpty) {
+        await saveParams(currentParams.copyWith(activeSkillIds: const []));
+      }
       try {
         await ref
             .read(chatControllerProvider.notifier)
-            .sendMessage(text: text, attachments: attachments);
+            .sendMessage(
+              text: text,
+              attachments: attachments,
+              skillIds: skillIds,
+              interrupt: interrupt,
+            );
       } on LlmException catch (err) {
         if (controller.text.isEmpty && text.isNotEmpty) {
           controller.text = text;
         }
         if (attachments.isNotEmpty) {
           ref.read(pendingAttachmentsProvider.notifier).addAll(attachments);
+        }
+        if (skillIds.isNotEmpty) {
+          await saveParams(currentParams.copyWith(activeSkillIds: skillIds));
         }
         if (context.mounted) {
           GomaoToast.show(
@@ -1413,6 +1435,12 @@ class ChatComposer extends HookConsumerWidget {
 
       final hasShift = hardware.isShiftPressed;
 
+      // 生成中按 Cmd/Ctrl + Shift + Enter 直接插队发送（中止当前回答并立即发送）
+      if (isStreaming && hasPrimaryMod && hasShift && !hardware.isAltPressed) {
+        handleSend(interrupt: true);
+        return KeyEventResult.handled;
+      }
+
       if (settings.sendWithEnter) {
         if (!hasShift && !hardware.isAltPressed) {
           handleSend();
@@ -1720,8 +1748,8 @@ class ChatComposer extends HookConsumerWidget {
                     ),
                   const SizedBox(width: 4),
 
-                  // 停止生成：仅显示紧凑图标，无文字；同时在输入了新文本时允许并排直接再次发送
-                  if (isStreaming) ...[
+                  // 生成中且输入框为空时显示停止按钮；一旦输入新内容或添加附件，直接切换为发送按钮
+                  if (isStreaming && !canSend)
                     DesktopTooltip(
                       message: l10n.stopGenerating,
                       child: MouseRegion(
@@ -1741,10 +1769,8 @@ class ChatComposer extends HookConsumerWidget {
                           ),
                         ),
                       ),
-                    ),
-                    if (canSend) const SizedBox(width: 5),
-                  ],
-                  if (!isStreaming || canSend)
+                    )
+                  else
                     DesktopTooltip(
                       message: l10n.sendMessageLabel,
                       child: MouseRegion(
@@ -1893,16 +1919,19 @@ class ChatComposer extends HookConsumerWidget {
                 ],
                 _CompactDropdownButton(
                   key: permButtonKey,
-                  icon: currentParams.permissionMode ==
-                          AgentPermissionMode.fullAccess
-                      ? CupertinoIcons.exclamationmark_shield
-                      : CupertinoIcons.checkmark_shield,
+                  icon: switch (currentParams.permissionMode) {
+                    AgentPermissionMode.askApproval =>
+                      CupertinoIcons.checkmark_shield,
+                    AgentPermissionMode.autoSafe => CupertinoIcons.wand_stars,
+                    AgentPermissionMode.fullAccess =>
+                      CupertinoIcons.exclamationmark_shield,
+                  },
                   label: permissionChipLabel,
-                  tintColor:
-                      currentParams.permissionMode ==
-                          AgentPermissionMode.fullAccess
-                      ? warningColor
-                      : null,
+                  tintColor: switch (currentParams.permissionMode) {
+                    AgentPermissionMode.askApproval => null,
+                    AgentPermissionMode.autoSafe => tokens.accent,
+                    AgentPermissionMode.fullAccess => warningColor,
+                  },
                   tooltip: l10n.permissionModeLabel,
                   onTap: handleOpenPermissionPopover,
                 ),
@@ -1919,10 +1948,55 @@ class ChatComposer extends HookConsumerWidget {
         if (pendingApproval != null) ...[
           _InlineToolApprovalBar(
             request: pendingApproval,
+            workspaceDirectories: effectiveContextDirs,
             onDecision: (decision) {
               ref
                   .read(pendingToolApprovalProvider.notifier)
                   .resolve(pendingApproval.conversationId, decision);
+            },
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (queuedMessages.isNotEmpty && convId != null) ...[
+          _QueuedMessagesBar(
+            items: queuedMessages,
+            onInterruptSend: (item) {
+              ref
+                  .read(chatControllerProvider.notifier)
+                  .sendQueuedMessageNow(convId, item.id);
+            },
+            onEditRecall: (item) {
+              final removed = ref
+                  .read(queuedMessagesProvider.notifier)
+                  .remove(convId, item.id);
+              if (removed == null) return;
+              if (removed.text.isNotEmpty) {
+                final next = controller.text.trim().isEmpty
+                    ? removed.text
+                    : '${controller.text}\n${removed.text}';
+                controller.text = next;
+                controller.selection = TextSelection.collapsed(
+                  offset: controller.text.length,
+                );
+              }
+              if (removed.attachments.isNotEmpty) {
+                ref
+                    .read(pendingAttachmentsProvider.notifier)
+                    .addAll(removed.attachments);
+              }
+              if (removed.skillIds.isNotEmpty) {
+                final merged = {
+                  ...currentParams.activeSkillIds,
+                  ...removed.skillIds,
+                }.toList();
+                saveParams(currentParams.copyWith(activeSkillIds: merged));
+              }
+              focusNode.requestFocus();
+            },
+            onRemove: (item) {
+              ref
+                  .read(queuedMessagesProvider.notifier)
+                  .remove(convId, item.id);
             },
           ),
           const SizedBox(height: 8),
@@ -1979,14 +2053,16 @@ class ChatComposer extends HookConsumerWidget {
   }
 }
 
-/// ChatGPT 桌面端风格内联工具权限审批条（紧贴输入框上方展示，支持「本会话始终允许」）
+/// ChatGPT 桌面端风格内联工具权限审批条（紧贴输入框上方展示，写文件操作自动展示 Unified Diff 变更预览）
 class _InlineToolApprovalBar extends HookWidget {
   const _InlineToolApprovalBar({
     required this.request,
+    required this.workspaceDirectories,
     required this.onDecision,
   });
 
   final PendingToolApproval request;
+  final List<String> workspaceDirectories;
   final ValueChanged<ToolApprovalDecision> onDecision;
 
   @override
@@ -1997,6 +2073,63 @@ class _InlineToolApprovalBar extends HookWidget {
     final hasArgs =
         request.argumentsJson.trim().isNotEmpty &&
         request.argumentsJson.trim() != '{}';
+
+    // 若为写入工作区文件，审批前即加载当前磁盘旧内容，展示直观的红删绿增 Diff 预览
+    final writePreviewFuture = useMemoized(() async {
+      if (request.toolName != 'workspace_write_file' ||
+          !PlatformUtils.isDesktop) {
+        return null;
+      }
+      try {
+        final decoded = jsonDecode(request.argumentsJson);
+        if (decoded is! Map<String, dynamic>) return null;
+        final rel = (decoded['relative_path'] as String? ?? '').trim();
+        final newContent = decoded['content'] as String?;
+        final reqRoot = (decoded['workspace_root'] as String?)?.trim();
+        if (rel.isEmpty || newContent == null) return null;
+
+        String? targetPath;
+        if (p.isAbsolute(rel)) {
+          final cand = p.canonicalize(rel);
+          for (final root in workspaceDirectories) {
+            final cr = p.canonicalize(root);
+            if (cand == cr || p.isWithin(cr, cand)) {
+              targetPath = cand;
+              break;
+            }
+          }
+        } else if (workspaceDirectories.isNotEmpty) {
+          var selectedRoot = p.canonicalize(workspaceDirectories.first);
+          if (reqRoot != null && reqRoot.isNotEmpty) {
+            for (final root in workspaceDirectories) {
+              final cr = p.canonicalize(root);
+              if (cr == p.canonicalize(reqRoot) || p.basename(cr) == reqRoot) {
+                selectedRoot = cr;
+                break;
+              }
+            }
+          }
+          final cand = p.canonicalize(p.join(selectedRoot, rel));
+          if (cand == selectedRoot || p.isWithin(selectedRoot, cand)) {
+            targetPath = cand;
+          }
+        }
+        if (targetPath == null) return null;
+        final file = File(targetPath);
+        final existed = await file.exists();
+        final oldContent = existed ? await file.readAsString() : '';
+        return (
+          path: rel,
+          before: oldContent,
+          after: newContent,
+          existed: existed,
+        );
+      } catch (_) {
+        return null;
+      }
+    }, [request.id, request.argumentsJson, workspaceDirectories.join('\n')]);
+
+    final writePreview = useFuture(writePreviewFuture).data;
 
     return Container(
       width: double.infinity,
@@ -2066,7 +2199,7 @@ class _InlineToolApprovalBar extends HookWidget {
                   ],
                 ),
               ),
-              if (hasArgs)
+              if (hasArgs && writePreview == null)
                 DesktopIconButton(
                   icon: expanded.value
                       ? CupertinoIcons.chevron_up
@@ -2077,7 +2210,17 @@ class _InlineToolApprovalBar extends HookWidget {
                 ),
             ],
           ),
-          if (hasArgs) ...[
+          if (writePreview != null) ...[
+            const SizedBox(height: 8),
+            FileDiffPreviewCard(
+              filePath: writePreview.path,
+              beforeContent: writePreview.before,
+              afterContent: writePreview.after,
+              existedBefore: writePreview.existed,
+              allowRevert: false,
+              maxHeight: 200,
+            ),
+          ] else if (hasArgs) ...[
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
@@ -2188,6 +2331,197 @@ class _ApprovalActionButton extends HookWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 生成中排队等待发送的消息队列条（支持查看队列、一键「立即插队」、撤回编辑与取消）
+class _QueuedMessagesBar extends StatelessWidget {
+  const _QueuedMessagesBar({
+    required this.items,
+    required this.onInterruptSend,
+    required this.onEditRecall,
+    required this.onRemove,
+  });
+
+  final List<QueuedUserMessage> items;
+  final ValueChanged<QueuedUserMessage> onInterruptSend;
+  final ValueChanged<QueuedUserMessage> onEditRecall;
+  final ValueChanged<QueuedUserMessage> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(11, 8, 9, 8),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: tokens.accent.withValues(alpha: 0.32),
+          width: 0.9,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: CupertinoColors.black.withValues(
+              alpha: context.isDark ? 0.22 : 0.05,
+            ),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                CupertinoIcons.clock,
+                size: 13,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                isZh
+                    ? '待发送队列（${items.length}）· 当前回复完成后自动发送'
+                    : 'Queued (${items.length}) · Sends after current reply',
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Container(
+                height: 0.5,
+                margin: const EdgeInsets.symmetric(vertical: 5),
+                color: tokens.borderSubtle,
+              ),
+            _QueuedMessageRow(
+              item: items[i],
+              onInterruptSend: () => onInterruptSend(items[i]),
+              onEditRecall: () => onEditRecall(items[i]),
+              onRemove: () => onRemove(items[i]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _QueuedMessageRow extends HookWidget {
+  const _QueuedMessageRow({
+    required this.item,
+    required this.onInterruptSend,
+    required this.onEditRecall,
+    required this.onRemove,
+  });
+
+  final QueuedUserMessage item;
+  final VoidCallback onInterruptSend;
+  final VoidCallback onEditRecall;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final preview = item.text.isNotEmpty
+        ? item.text.replaceAll('\n', ' ')
+        : item.attachments.isNotEmpty
+        ? item.attachments.map((a) => a.fileName).join(', ')
+        : (isZh ? '技能指令 (${item.skillIds.length})' : 'Skill (${item.skillIds.length})');
+
+    return Row(
+      children: [
+        if (item.attachments.isNotEmpty) ...[
+          Icon(
+            CupertinoIcons.paperclip,
+            size: 12.5,
+            color: tokens.textTertiary,
+          ),
+          const SizedBox(width: 4),
+        ],
+        Expanded(
+          child: Text(
+            preview,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: tokens.textPrimary,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        DesktopTooltip(
+          message: isZh
+              ? '立即中止当前生成并发送此消息'
+              : 'Interrupt current reply and send now',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onInterruptSend,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3.5,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.accentSoft,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.bolt_fill,
+                      size: 11,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      isZh ? '立即插队' : 'Send now',
+                      style: TextStyle(
+                        color: tokens.accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        DesktopIconButton(
+          icon: CupertinoIcons.pencil,
+          size: 24,
+          iconSize: 12.5,
+          semanticLabel: isZh ? '撤回到输入框编辑' : 'Edit in composer',
+          onTap: onEditRecall,
+        ),
+        DesktopIconButton(
+          icon: CupertinoIcons.xmark,
+          size: 24,
+          iconSize: 12,
+          semanticLabel: isZh ? '取消发送' : 'Remove from queue',
+          onTap: onRemove,
+        ),
+      ],
     );
   }
 }

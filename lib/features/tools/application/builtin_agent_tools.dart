@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/utils/platform_utils.dart';
 import '../../../protocols/llm_protocol.dart';
 import '../../../protocols/llm_registry.dart';
+import '../../../shared/widgets/file_diff_preview.dart';
 import '../../assistants/application/assistant_service.dart';
 import '../domain/tool_configs.dart';
 import 'mcp_client.dart';
@@ -16,15 +17,17 @@ import 'skill_registry_service.dart';
 
 const _uuid = Uuid();
 
-/// 内置工具执行结果（指示是否变更了 MCP 配置以触发工具清单热刷新）
+/// 内置工具执行结果（指示是否变更了 MCP 配置以触发工具清单热刷新；可选提供精简 [llmContent] 避免向模型回传大体积快照）
 class BuiltinToolExecutionResult {
   const BuiltinToolExecutionResult({
     required this.content,
+    this.llmContent,
     this.isError = false,
     this.mcpConfigChanged = false,
   });
 
   final String content;
+  final String? llmContent;
   final bool isError;
   final bool mcpConfigChanged;
 }
@@ -1606,15 +1609,57 @@ class BuiltinAgentToolsService {
     }
 
     final file = File(resolved.targetPath);
+    final existedBefore = await file.exists();
+    var beforeContent = '';
+    var snapshotCaptured = false;
+    if (existedBefore) {
+      try {
+        final stat = await file.stat();
+        if (stat.size <= 512 * 1024) {
+          beforeContent = await file.readAsString();
+          snapshotCaptured = true;
+        }
+      } catch (_) {}
+    } else {
+      snapshotCaptured = true;
+    }
+
     await file.parent.create(recursive: true);
     await file.writeAsString(content);
+
+    final canEmbedSnapshot =
+        snapshotCaptured && utf8.encode(content).length <= 512 * 1024;
+    final stats = canEmbedSnapshot
+        ? LineDiffEngine.computeStats(beforeContent, content)
+        : null;
+
+    final compactPayload = jsonEncode({
+      'status': 'written',
+      'workspace': resolved.matchedRoot,
+      'path': rel,
+      'bytes': utf8.encode(content).length,
+      if (stats != null) 'added_lines': stats.added,
+      if (stats != null) 'removed_lines': stats.removed,
+    });
+
+    final uiPayload = canEmbedSnapshot
+        ? jsonEncode({
+            'status': 'written',
+            'workspace': resolved.matchedRoot,
+            'path': rel,
+            'absolute_path': resolved.targetPath,
+            'existed_before': existedBefore,
+            'bytes': utf8.encode(content).length,
+            'added_lines': stats!.added,
+            'removed_lines': stats.removed,
+            'before_content': beforeContent,
+            'after_content': content,
+          })
+        : compactPayload;
+
     return BuiltinToolExecutionResult(
-      content: jsonEncode({
-        'status': 'written',
-        'workspace': resolved.matchedRoot,
-        'path': rel,
-        'bytes': utf8.encode(content).length,
-      }),
+      content: uiPayload,
+      llmContent: compactPayload,
     );
   }
 

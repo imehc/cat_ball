@@ -258,6 +258,12 @@ void main() {
       ChatController.sanitizeGeneratedTitle('Title: "Fix Streaming Smoothness."'),
       'Fix Streaming Smoothness',
     );
+    expect(
+      ChatController.sanitizeGeneratedTitle(
+        '根据用户的提问，首先分析一下上下文和意图……\n综合来看，最合适的标题是：\n<title>Flutter 桌面端窗口拖拽优化</title>',
+      ),
+      'Flutter 桌面端窗口拖拽优化',
+    );
 
     var callCount = 0;
     final adapter = _ScriptedAdapter((req, _) async* {

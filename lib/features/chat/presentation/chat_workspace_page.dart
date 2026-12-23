@@ -377,15 +377,15 @@ class _WorkspaceMainArea extends HookConsumerWidget {
         color: tokens.canvas,
         child: Column(
         children: [
-          // 顶栏：桌面端保持极简（折叠侧边栏时显示快捷图标，对话中居中显示可编辑标题与工作区面包屑），模型切换统一收敛在输入框内
-          if (isExpanded)
+          // 顶栏：桌面端无论宽屏还是窄屏均使用 DesktopTitleBar（确保预留 macOS 红绿灯安全区且空闲区可拖拽移动窗口）；仅移动端使用 CupertinoNavigationBar
+          if (isExpanded || PlatformUtils.isDesktop)
             DesktopTitleBar(
-              reserveMacTrafficLightSpace: sidebarCollapsed,
+              reserveMacTrafficLightSpace: !isExpanded || sidebarCollapsed,
               showBottomBorder: showChatList,
               leading: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (sidebarCollapsed) ...[
+                  if (!isExpanded || sidebarCollapsed) ...[
                     DesktopIconButton(
                       icon: CupertinoIcons.sidebar_left,
                       iconSize: 16.5,
@@ -409,10 +409,25 @@ class _WorkspaceMainArea extends HookConsumerWidget {
                 ],
               ),
               center: showChatList && activeConversation != null
-                  ? _EditableConversationTitle(
-                      key: ValueKey('title_${activeConversation!.id}'),
-                      title: activeConversation!.title,
-                      onSubmitted: handleRenameConversation,
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (ref.watch(
+                          generatingTitleIdsProvider.select(
+                            (ids) => ids.contains(activeConversation!.id),
+                          ),
+                        )) ...[
+                          const CupertinoActivityIndicator(radius: 6.5),
+                          const SizedBox(width: 7),
+                        ],
+                        Flexible(
+                          child: _EditableConversationTitle(
+                            key: ValueKey('title_${activeConversation!.id}'),
+                            title: activeConversation!.title,
+                            onSubmitted: handleRenameConversation,
+                          ),
+                        ),
+                      ],
                     )
                   : null,
               trailing: Row(

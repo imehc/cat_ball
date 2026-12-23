@@ -117,6 +117,109 @@ final pendingToolApprovalProvider =
       Map<String, PendingToolApproval>
     >(PendingToolApprovalNotifier.new);
 
+/// AI 生成中用户提交的待发送排队消息（默认等待当前回复结束自动发送；多步工具循环间隙自动注入；支持一键立即插队）
+class QueuedUserMessage {
+  const QueuedUserMessage({
+    required this.id,
+    required this.conversationId,
+    required this.text,
+    this.attachments = const [],
+    this.skillIds = const [],
+    required this.createdAt,
+  });
+
+  final String id;
+  final String conversationId;
+  final String text;
+  final List<DraftAttachment> attachments;
+  final List<String> skillIds;
+  final DateTime createdAt;
+}
+
+/// 按会话 ID 管理待发送排队消息列表
+class QueuedMessagesNotifier
+    extends Notifier<Map<String, List<QueuedUserMessage>>> {
+  @override
+  Map<String, List<QueuedUserMessage>> build() => const {};
+
+  /// 向指定会话的待发队列尾部追加一条消息
+  void enqueue(QueuedUserMessage item) {
+    final list = [...(state[item.conversationId] ?? const []), item];
+    state = {...state, item.conversationId: List.unmodifiable(list)};
+  }
+
+  /// 移除并返回指定 ID 的排队消息
+  QueuedUserMessage? remove(String conversationId, String itemId) {
+    final current = state[conversationId];
+    if (current == null || current.isEmpty) return null;
+    QueuedUserMessage? removed;
+    final next = <QueuedUserMessage>[];
+    for (final item in current) {
+      if (item.id == itemId && removed == null) {
+        removed = item;
+      } else {
+        next.add(item);
+      }
+    }
+    if (removed == null) return null;
+    final nextMap = Map<String, List<QueuedUserMessage>>.from(state);
+    if (next.isEmpty) {
+      nextMap.remove(conversationId);
+    } else {
+      nextMap[conversationId] = List.unmodifiable(next);
+    }
+    state = nextMap;
+    return removed;
+  }
+
+  /// 取出并清空指定会话的全部排队消息
+  List<QueuedUserMessage> takeAll(String conversationId) {
+    final current = state[conversationId];
+    if (current == null || current.isEmpty) return const [];
+    final nextMap = Map<String, List<QueuedUserMessage>>.from(state)
+      ..remove(conversationId);
+    state = nextMap;
+    return current;
+  }
+
+  /// 清空指定会话的待发队列
+  void clearForConversation(String conversationId) {
+    if (!state.containsKey(conversationId)) return;
+    final nextMap = Map<String, List<QueuedUserMessage>>.from(state)
+      ..remove(conversationId);
+    state = nextMap;
+  }
+}
+
+final queuedMessagesProvider =
+    NotifierProvider<
+      QueuedMessagesNotifier,
+      Map<String, List<QueuedUserMessage>>
+    >(QueuedMessagesNotifier.new);
+
+/// 正在执行 AI 标题生成的会话 ID 集合（用于侧边栏实时展示加载反馈并防止重复点击）
+class GeneratingTitleIdsNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  bool isGenerating(String conversationId) => state.contains(conversationId);
+
+  void start(String conversationId) {
+    if (!ref.mounted || state.contains(conversationId)) return;
+    state = {...state, conversationId};
+  }
+
+  void finish(String conversationId) {
+    if (!ref.mounted || !state.contains(conversationId)) return;
+    state = state.where((id) => id != conversationId).toSet();
+  }
+}
+
+final generatingTitleIdsProvider =
+    NotifierProvider<GeneratingTitleIdsNotifier, Set<String>>(
+      GeneratingTitleIdsNotifier.new,
+    );
+
 /// 工具执行前权限审批回调签名（返回 `true` 允许执行，`false` 拒绝；主要用于测试注入）
 typedef ToolApprovalHandler =
     Future<bool> Function({
@@ -569,13 +672,23 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
   /// 发送用户消息（可附带多模态图片/PDF/文档附件）并流式请求模型回复
   ///
-  /// 若当前无激活会话则自动创建会话；发送失败（如未配置模型）抛出 [LlmException]。
+  /// - 若当前无激活会话则自动创建会话；发送失败（如未配置模型）抛出 [LlmException]；
+  /// - 当当前会话正在生成且 [interrupt] 为 `false`（默认）时，新消息先进入 [queuedMessagesProvider] 排队，
+  ///   在多步工具间隙自动中途注入，或在纯文本回复结束后自动依次发送；
+  /// - 当 [interrupt] 为 `true`（点击「立即插队」或按 `Cmd/Ctrl+Shift+Enter`）时，立即中止旧流并马上发送。
   Future<void> sendMessage({
     required String text,
     List<DraftAttachment> attachments = const [],
+    List<String> skillIds = const [],
+    bool interrupt = false,
   }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty && attachments.isEmpty) return;
+    final allSkills = ref.read(skillsProvider);
+    final resolvedSkills = <SkillConfig>[
+      for (final s in allSkills)
+        if (s.enabled && skillIds.contains(s.id)) s,
+    ];
+    if (trimmed.isEmpty && attachments.isEmpty && resolvedSkills.isEmpty) return;
 
     final db = ref.read(appDatabaseProvider);
     final attachmentStorage = ref.read(attachmentStorageProvider);
@@ -592,9 +705,24 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       );
     }
 
-    // 支持在生成过程中继续多次发送消息：若当前会话正在流式输出，先平滑中止并等待旧流落库收尾
+    // 若当前会话正在生成中：默认入队等待，仅在用户显式“插队”时立即中止并等待旧流收尾
     if (activeId != null &&
         (isStreaming(activeId) || _activeInferences.containsKey(activeId))) {
+      if (!interrupt) {
+        ref
+            .read(queuedMessagesProvider.notifier)
+            .enqueue(
+              QueuedUserMessage(
+                id: _uuid.v4(),
+                conversationId: activeId,
+                text: trimmed,
+                attachments: List.unmodifiable(attachments),
+                skillIds: List.unmodifiable(resolvedSkills.map((s) => s.id)),
+                createdAt: DateTime.now(),
+              ),
+            );
+        return;
+      }
       final epoch = (_sendEpoch[activeId] ?? 0) + 1;
       _sendEpoch[activeId] = epoch;
       stopGeneration(activeId);
@@ -609,7 +737,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     final initialTitleSource = trimmed.isNotEmpty
         ? trimmed
-        : attachments.first.fileName;
+        : attachments.isNotEmpty
+        ? attachments.first.fileName
+        : '/${resolvedSkills.first.name}';
     final initialPlaceholder = _buildPlaceholderTitle(initialTitleSource);
 
     var isFirstRound = false;
@@ -703,8 +833,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       );
     }
 
+    final skillBlocks = [
+      for (final s in resolvedSkills) SkillBlock(skillId: s.id, skillName: s.name),
+    ];
+
     final userBlocks = <MessageBlock>[
       ...attachmentBlocks,
+      ...skillBlocks,
       if (trimmed.isNotEmpty) TextBlock(text: trimmed),
     ];
     await db.messageDao.upsertMessage(
@@ -781,10 +916,67 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         }
       }
     }
+
+    // 4. 若当前回复自然完成且排队队列中仍有待发消息，自动合并后继续发送
+    if (succeeded) {
+      final pendingQueued = ref
+          .read(queuedMessagesProvider.notifier)
+          .takeAll(convId);
+      if (pendingQueued.isNotEmpty) {
+        final mergedText = pendingQueued
+            .map((e) => e.text.trim())
+            .where((t) => t.isNotEmpty)
+            .join('\n\n');
+        final mergedAttachments = [
+          for (final item in pendingQueued) ...item.attachments,
+        ];
+        final mergedSkillIds = {
+          for (final item in pendingQueued) ...item.skillIds,
+        }.toList();
+        if (mergedText.isNotEmpty ||
+            mergedAttachments.isNotEmpty ||
+            mergedSkillIds.isNotEmpty) {
+          unawaited(
+            sendMessage(
+              text: mergedText,
+              attachments: mergedAttachments,
+              skillIds: mergedSkillIds,
+            ),
+          );
+        }
+      }
+    }
   }
 
-  /// 手动触发 AI 重新生成指定会话的标题（供侧边栏右键/`...` 菜单调用），成功返回新标题
+  /// 将队列中的指定消息立即插队发送（中止当前生成并立刻发起新一轮推理）
+  Future<void> sendQueuedMessageNow(
+    String conversationId,
+    String itemId,
+  ) async {
+    final removed = ref
+        .read(queuedMessagesProvider.notifier)
+        .remove(conversationId, itemId);
+    if (removed == null) return;
+    if (ref.read(activeConversationIdProvider) != conversationId) {
+      await ref
+          .read(activeConversationIdProvider.notifier)
+          .select(conversationId);
+    }
+    await sendMessage(
+      text: removed.text,
+      attachments: removed.attachments,
+      skillIds: removed.skillIds,
+      interrupt: true,
+    );
+  }
+
+  /// 手动触发 AI 重新生成指定会话的标题（供侧边栏右键/`...` 菜单调用），成功返回新标题；正在生成中时忽略重复触发
   Future<String?> regenerateConversationTitle(String conversationId) async {
+    if (ref
+        .read(generatingTitleIdsProvider.notifier)
+        .isGenerating(conversationId)) {
+      return null;
+    }
     final db = ref.read(appDatabaseProvider);
     final conv = await db.conversationDao.getConversationById(conversationId);
     if (conv == null) return null;
@@ -887,6 +1079,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     MessageEntity userMessage,
     String newText, {
     List<String>? keptAttachmentIds,
+    List<String>? keptSkillIds,
   }) async {
     final trimmed = newText.trim();
     final oldAttachments = await ref
@@ -898,7 +1091,19 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         : oldAttachments
               .where((a) => keptAttachmentIds.contains(a.id))
               .toList();
-    if (trimmed.isEmpty && retainedAttachments.isEmpty) return;
+    final oldSkillBlocks = decodeMessageBlocks(
+      userMessage.blocksJson,
+    ).whereType<SkillBlock>().toList();
+    final retainedSkills = keptSkillIds == null
+        ? oldSkillBlocks
+        : oldSkillBlocks
+              .where((s) => keptSkillIds.contains(s.skillId))
+              .toList();
+    if (trimmed.isEmpty &&
+        retainedAttachments.isEmpty &&
+        retainedSkills.isEmpty) {
+      return;
+    }
 
     final conversationId = userMessage.conversationId;
     if (isStreaming(conversationId)) return;
@@ -961,6 +1166,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     final newBlocks = <MessageBlock>[
       ...clonedAttachmentBlocks,
+      ...retainedSkills,
       if (trimmed.isNotEmpty) TextBlock(text: trimmed),
     ];
     await db.messageDao.upsertMessage(
@@ -1302,6 +1508,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final startedAt = DateTime.now();
     final cancelToken = CancelToken();
     _cancelTokens[conversation.id] = cancelToken;
+    var effectiveParentMessageId = parentMessageId;
 
     var draft = StreamingMessageState(
       conversationId: conversation.id,
@@ -1409,13 +1616,23 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n你可以使用 `workspace_list_files`、`workspace_read_file`、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑这些目录中的文件；可通过可选参数 `workspace_root` 指定目标目录（完整路径或文件夹名），或直接传入位于任一关联目录内的绝对路径。';
       }
 
-      // 1. 组装系统提示词：原系统提示词 + 工作区目录 + 压缩历史摘要 + 响应模式指令 + 已选技能正文 + 可用技能目录
+      // 1. 组装系统提示词：原系统提示词 + 工作区目录 + 压缩历史摘要 + 响应模式指令 + 本轮已选技能正文 + 可用技能目录
       final allSkills = ref.read(skillsProvider);
+      final latestUserSkills = <String>{...params.activeSkillIds};
+      for (final msg in validHistory.reversed) {
+        if (msg.role == 'user') {
+          for (final sb
+              in decodeMessageBlocks(msg.blocksJson).whereType<SkillBlock>()) {
+            latestUserSkills.add(sb.skillId);
+          }
+          break;
+        }
+      }
       final selectedSkills = allSkills
-          .where((s) => s.enabled && params.activeSkillIds.contains(s.id))
+          .where((s) => s.enabled && latestUserSkills.contains(s.id))
           .toList();
       final otherSkills = allSkills
-          .where((s) => s.enabled && !params.activeSkillIds.contains(s.id))
+          .where((s) => s.enabled && !latestUserSkills.contains(s.id))
           .toList();
 
       final promptSections = <String>[
@@ -1755,6 +1972,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           _setStreamingState(conversation.id, draft, immediate: true);
           final toolStopwatch = Stopwatch()..start();
 
+          String? llmToolText;
           if (isBuiltin) {
             final builtinRes = await builtinToolsService.execute(
               toolName: tc.toolName,
@@ -1765,6 +1983,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             if (builtinRes.mcpConfigChanged) {
               shouldRefreshMcpTools = true;
             }
+            llmToolText = builtinRes.llmContent;
             execResult = McpToolExecutionResult(
               content: builtinRes.content,
               isError: builtinRes.isError,
@@ -1803,7 +2022,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           workingMessages.add(
             LlmMessageInput(
               role: 'tool',
-              text: execResult.content,
+              text: llmToolText ?? execResult.content,
               toolCallId: tc.callId,
               toolName: tc.toolName,
             ),
@@ -1813,6 +2032,107 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         // 若本轮 AI 新创建或连接了 MCP 服务，立即刷新工具清单供下一轮直接调用
         if (shouldRefreshMcpTools) {
           await refreshAvailableTools();
+        }
+
+        // 工具间隙中途注入（Steer）：若用户在工具执行期间排队发送了补充指令，立即落库并注入上下文，让模型顺着新指示继续执行
+        if (!cancelToken.isCancelled) {
+          final steeredItems = ref
+              .read(queuedMessagesProvider.notifier)
+              .takeAll(conversation.id);
+          if (steeredItems.isNotEmpty) {
+            final steerText = steeredItems
+                .map((e) => e.text.trim())
+                .where((t) => t.isNotEmpty)
+                .join('\n\n');
+            final steerAttachments = [
+              for (final item in steeredItems) ...item.attachments,
+            ];
+            if (steerText.isNotEmpty || steerAttachments.isNotEmpty) {
+              final steerMsgId = _uuid.v4();
+              final attachmentStorage = ref.read(attachmentStorageProvider);
+              final steerBlocks = <MessageBlock>[];
+              final steerCompanions = <AttachmentsCompanion>[];
+              final steerLlmAttachments = <LlmAttachmentInput>[];
+
+              for (final att in steerAttachments) {
+                final attId = _uuid.v4();
+                final relPath = await attachmentStorage.saveBytes(
+                  bytes: att.bytes,
+                  originalFileName: att.fileName,
+                );
+                steerBlocks.add(
+                  AttachmentBlock(
+                    attachmentId: attId,
+                    fileName: att.fileName,
+                    mimeType: att.mimeType,
+                    sizeBytes: att.sizeBytes,
+                  ),
+                );
+                steerCompanions.add(
+                  AttachmentsCompanion.insert(
+                    id: attId,
+                    messageId: steerMsgId,
+                    fileName: att.fileName,
+                    mimeType: att.mimeType,
+                    sizeBytes: att.sizeBytes,
+                    relativePath: relPath,
+                    extractedText: Value(att.extractedText),
+                    width: Value(att.width),
+                    height: Value(att.height),
+                  ),
+                );
+                steerLlmAttachments.add(
+                  LlmAttachmentInput(
+                    fileName: att.fileName,
+                    mimeType: att.mimeType,
+                    bytes: att.isImage || att.isPdf ? att.bytes : null,
+                    extractedText: att.extractedText,
+                  ),
+                );
+              }
+              if (steerText.isNotEmpty) {
+                steerBlocks.add(TextBlock(text: steerText));
+              }
+
+              await db.messageDao.upsertMessage(
+                MessagesCompanion.insert(
+                  id: steerMsgId,
+                  conversationId: conversation.id,
+                  role: 'user',
+                  blocksJson: Value(encodeMessageBlocks(steerBlocks)),
+                  plainText: Value(extractPlainTextFromBlocks(steerBlocks)),
+                  status: const Value('completed'),
+                  createdAt: Value(DateTime.now()),
+                ),
+              );
+              if (steerCompanions.isNotEmpty) {
+                await db.attachmentDao.upsertAttachments(steerCompanions);
+              }
+
+              final latestConv =
+                  await db.conversationDao.getConversationById(
+                    conversation.id,
+                  ) ??
+                  conversation;
+              final latestParams = ConversationParameters.fromJsonString(
+                latestConv.parametersJson,
+              );
+              final nextBranch = latestParams.branchState.attachMessage(
+                messageId: steerMsgId,
+                parentId: effectiveParentMessageId,
+              );
+              await _saveBranchState(latestConv, nextBranch);
+              effectiveParentMessageId = steerMsgId;
+
+              workingMessages.add(
+                LlmMessageInput(
+                  role: 'user',
+                  text: steerText,
+                  attachments: steerLlmAttachments,
+                ),
+              );
+            }
+          }
         }
       }
     } on LlmException catch (err) {
@@ -1892,7 +2212,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         );
         final updatedBranch = latestParams.branchState.attachMessage(
           messageId: messageId,
-          parentId: parentMessageId,
+          parentId: effectiveParentMessageId,
         );
         await _saveBranchState(latestConv, updatedBranch);
       }
@@ -1969,6 +2289,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
   Future<LlmMessageInput> _toLlmMessageInputAsync(MessageEntity entity) async {
     final blocks = decodeMessageBlocks(entity.blocksJson);
     final textParts = <String>[];
+    final skillNames = <String>[];
     String? thinkingText;
     String? thinkingSignature;
 
@@ -1979,6 +2300,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         case ThinkingBlock(:final text, :final signature):
           thinkingText = (thinkingText ?? '') + text;
           if (signature != null) thinkingSignature = signature;
+        case SkillBlock(:final skillName):
+          if (skillName.trim().isNotEmpty) {
+            skillNames.add('/${skillName.trim()}');
+          }
         case AttachmentBlock() ||
             ToolCallBlock() ||
             ToolResultBlock() ||
@@ -1986,6 +2311,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             ErrorBlock():
           break;
       }
+    }
+    if (textParts.isEmpty && skillNames.isNotEmpty) {
+      textParts.add('请使用 ${skillNames.join(' ')} 技能协助处理当前请求。');
     }
 
     final db = ref.read(appDatabaseProvider);
@@ -2037,7 +2365,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     return '新对话';
   }
 
-  /// 清洗大模型返回的对话标题（剔除思考标签、Markdown 符号、前缀说明、引号与多余标点）
+  /// 清洗大模型返回的对话标题（优先提取 `<title>...</title>` 最终结果，彻底剔除思考过程、前导寒暄、Markdown 符号与多余标点）
   static String sanitizeGeneratedTitle(String raw) {
     var cleaned = raw
         .replaceAll(
@@ -2054,35 +2382,73 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     if (cleaned.isEmpty) return '';
 
-    // 取第一行非空内容
-    final firstLine = cleaned
+    // 1. 优先提取最后一个 <title>...</title> 标签中的最终标题（彻底屏蔽任何模型自言自语的思考过程）
+    final tagMatches = RegExp(
+      r'<title>\s*([\s\S]*?)\s*</title>',
+      caseSensitive: false,
+    ).allMatches(cleaned).toList();
+    if (tagMatches.isNotEmpty) {
+      cleaned = tagMatches.last.group(1)?.trim() ?? '';
+    } else {
+      // 2. 兼容模型未按标签输出但给出显式“最终标题：xxx / 标题：xxx”结论行的场景
+      final explicitMatches = RegExp(
+        r'(?:最终标题|建议标题|对话标题|会话标题|标题|Title|Topic)\s*[:：]\s*(.+)',
+        caseSensitive: false,
+      ).allMatches(cleaned).toList();
+      if (explicitMatches.isNotEmpty) {
+        cleaned = explicitMatches.last.group(1)?.trim() ?? '';
+      } else {
+        // 3. 过滤分析/寒暄前导行，优先取最后一行简洁候选
+        final lines = cleaned
+            .split(RegExp(r'\r?\n'))
+            .map((line) => line.trim())
+            .where((line) => line.isNotEmpty)
+            .toList();
+        if (lines.isEmpty) return '';
+        final preambleReg = RegExp(
+          r'^(好的|根据|分析|让我|以下|这是|可以|思考|首先|总结|Sure|Here\s+is|Based\s+on|Let\s+me|Thinking)',
+          caseSensitive: false,
+        );
+        final candidateLines = lines
+            .where((line) => !preambleReg.hasMatch(line))
+            .toList();
+        cleaned = candidateLines.isNotEmpty
+            ? candidateLines.last
+            : lines.last;
+      }
+    }
+
+    if (cleaned.isEmpty) return '';
+
+    // 仅保留单行文本并清理 Markdown / 前缀 / 引号与句末标点
+    final singleLine = cleaned
         .split(RegExp(r'\r?\n'))
         .map((line) => line.trim())
         .firstWhere((line) => line.isNotEmpty, orElse: () => '');
-    if (firstLine.isEmpty) return '';
+    if (singleLine.isEmpty) return '';
 
-    cleaned = firstLine
-        // 去除 Markdown 标题/引用/列表/粗体/反引号
+    cleaned = singleLine
+        .replaceAll(RegExp(r'</?title>', caseSensitive: false), '')
         .replaceAll(RegExp(r'^[#>\-\*\s`]+'), '')
         .replaceAll(RegExp(r'[\*`]+'), '')
-        // 去除常见前缀
         .replaceFirst(
           RegExp(
-            r'^(对话标题|会话标题|标题|主题|Title|Topic|Summary)\s*[:：\-—]\s*',
+            r'^(最终标题|建议标题|对话标题|会话标题|标题|主题|Title|Topic|Summary)\s*[:：\-—]\s*',
             caseSensitive: false,
           ),
           '',
         )
-        // 去除首尾引号与尾部句末标点
         .replaceAll(
-          RegExp(r'''^["'“”‘’「」『』《》【】\[\]\(\)\s]+|["'“”‘’「」『』《》【】\[\]\(\)。\.!！?？:：;；\s]+$'''),
+          RegExp(
+            r'''^["'“”‘’「」『』《》【】\[\]\(\)\s]+|["'“”‘’「」『』《》【】\[\]\(\)。\.!！?？:：;；\s]+$''',
+          ),
           '',
         )
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
     if (cleaned.isEmpty) return '';
-    return TextUtils.truncate(cleaned, 28);
+    return TextUtils.truncate(cleaned, 24);
   }
 
   /// 调用专用标题模型（或当前会话模型）结合首轮问答与附件信息生成精炼标题
@@ -2093,6 +2459,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     String? fallbackTitle,
     bool throwOnError = false,
   }) async {
+    final titleTracker = ref.read(generatingTitleIdsProvider.notifier);
+    if (titleTracker.isGenerating(conversationId)) return null;
+    titleTracker.start(conversationId);
+
     try {
       final db = ref.read(appDatabaseProvider);
       final conv = await db.conversationDao.getConversationById(conversationId);
@@ -2187,18 +2557,18 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       final request = LlmChatRequest(
         modelId: targetModel.modelId,
         systemPrompt:
-            '你是对话标题生成器。请根据以下对话内容提炼一个自然、准确、简洁的标题。\n'
+            '你是对话标题生成器。请根据对话内容提炼一个简洁准确的标题，并严格按 `<title>最终标题</title>` 格式输出。\n'
             '规则：\n'
-            '1. 与用户提问使用相同语言：中文控制在 4~14 个字，英文控制在 3~6 个词；\n'
-            '2. 只输出最终标题文本，不要输出“标题：”等前缀，不要加引号、书名号、Markdown 符号或句末标点；\n'
-            '3. 突出核心意图或涉及的文件/主题，不要照抄客套词。',
+            '1. 与用户提问使用相同语言：中文 4~12 字，英文 3~6 词；\n'
+            '2. 禁止输出任何思考过程、分析、寒暄或解释，仅输出 `<title>...</title>`；\n'
+            '3. 标题内不要包含引号、书名号、Markdown 符号或句末标点。',
         messages: [
           LlmMessageInput(
             role: 'user',
             text: contextBuf.toString().trim(),
           ),
         ],
-        temperature: 0.3,
+        temperature: 0.2,
         // 推理类模型部分接口可能先消耗内部思考 token，预留充足预算防止正文被截空
         maxOutputTokens: targetModel.supportsReasoning ? 512 : 128,
         thinkingEffort: ThinkingEffort.off,
@@ -2264,6 +2634,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       if (throwOnError) rethrow;
       AppLogger.debug('自动生成会话标题已跳过: $err');
       return null;
+    } finally {
+      titleTracker.finish(conversationId);
     }
   }
 

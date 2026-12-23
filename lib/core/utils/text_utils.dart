@@ -41,6 +41,23 @@ class TextUtils {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
+  /// 将 Token 数量格式化为紧凑易读形式（如 `850`、`1.2k`、`128k`、`1.5m`）
+  static String formatCompactTokens(int tokens) {
+    if (tokens >= 1000000) {
+      final m = tokens / 1000000;
+      return m >= 100 || m == m.roundToDouble()
+          ? '${m.round()}m'
+          : '${m.toStringAsFixed(1)}m';
+    }
+    if (tokens >= 1000) {
+      final k = tokens / 1000;
+      return k >= 100 || k == k.roundToDouble()
+          ? '${k.round()}k'
+          : '${k.toStringAsFixed(1)}k';
+    }
+    return '$tokens';
+  }
+
   /// 将毫秒时长格式化为简洁文本（如 `850ms`、`4.2s`、`1m 12s`）
   static String formatDurationMs(int milliseconds) {
     if (milliseconds < 1000) return '${milliseconds}ms';

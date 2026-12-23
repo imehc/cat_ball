@@ -6,8 +6,10 @@ import 'package:cat_ball/core/database/app_database.dart';
 import 'package:cat_ball/core/database/database_providers.dart';
 import 'package:cat_ball/core/storage/attachment_storage.dart';
 import 'package:cat_ball/core/storage/secure_storage.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
 import 'package:cat_ball/features/chat/domain/message_block.dart';
 import 'package:cat_ball/features/chat/domain/workspace.dart';
+import 'package:cat_ball/shared/widgets/file_diff_preview.dart';
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/features/settings/application/backup_sync_service.dart';
 import 'package:cat_ball/features/settings/application/cache_service.dart';
@@ -353,6 +355,32 @@ void main() {
       final decodedTr = MessageBlock.fromJson(tr.toJson()) as ToolResultBlock;
       expect(decodedTr.durationMs, 342);
       expect(decodedTr, tr);
+
+      // 4. 覆盖写入文件时捕获修改前快照（供 Diff 预览与一键回退），并保持给模型的 llmContent 精简
+      final overwriteRes = await tools.execute(
+        toolName: BuiltinAgentToolsService.toolWorkspaceWriteFile,
+        arguments: {
+          'relative_path': 'notes/plan.md',
+          'content': 'line1\nhello updated workspace\nextra line\n',
+        },
+        workspaceDirectory: wsDir.path,
+      );
+      expect(overwriteRes.isError, isFalse);
+      final snap = WorkspaceFileChangeSnapshot.tryParse(overwriteRes.content);
+      expect(snap, isNotNull);
+      expect(snap!.existedBefore, isTrue);
+      expect(snap.beforeContent, contains('hello gomao workspace'));
+      expect(snap.afterContent, contains('hello updated workspace'));
+      expect(snap.addedLines, 2);
+      expect(snap.removedLines, 1);
+      expect(overwriteRes.llmContent, isNotNull);
+      expect(overwriteRes.llmContent, isNot(contains('before_content')));
+
+      // Token 紧凑格式化（k / m）
+      expect(TextUtils.formatCompactTokens(850), '850');
+      expect(TextUtils.formatCompactTokens(1250), '1.3k');
+      expect(TextUtils.formatCompactTokens(128000), '128k');
+      expect(TextUtils.formatCompactTokens(1500000), '1.5m');
     });
   });
 
