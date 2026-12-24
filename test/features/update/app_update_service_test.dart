@@ -154,6 +154,14 @@ void main() {
       );
       expect(await downloaded.exists(), isTrue);
 
+      // 已缓存且通过 SHA-256 校验的安装包应直接复用
+      final reused = await service.downloadAndVerify(
+        asset: info.matchedAsset!,
+        expectedSha256: validHash,
+        downloadDirectory: tempDir,
+      );
+      expect(reused.path, downloaded.path);
+
       // 校验失败应抛出 StateError
       await expectLater(
         service.downloadAndVerify(
@@ -162,6 +170,30 @@ void main() {
           downloadDirectory: tempDir,
         ),
         throwsStateError,
+      );
+
+      // 404 / 403 / 超时错误转换为中文友好提示
+      expect(
+        AppUpdateService.formatUpdateError(
+          DioException.badResponse(
+            statusCode: 404,
+            requestOptions: RequestOptions(path: '/releases/latest'),
+            response: Response(
+              statusCode: 404,
+              requestOptions: RequestOptions(path: '/releases/latest'),
+            ),
+          ),
+        ),
+        contains('正式 Release'),
+      );
+      expect(
+        AppUpdateService.formatUpdateError(
+          DioException.connectionTimeout(
+            timeout: const Duration(seconds: 20),
+            requestOptions: RequestOptions(path: '/releases/latest'),
+          ),
+        ),
+        contains('超时'),
       );
     });
   });

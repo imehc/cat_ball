@@ -61,15 +61,21 @@ class AppUpdateService {
 
     final apiUrl =
         'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
-    final response = await _dio.get<Map<String, dynamic>>(
-      apiUrl,
-      options: Options(
-        headers: const {
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'cat-ball-updater',
-        },
-      ),
-    );
+    final Response<Map<String, dynamic>> response;
+    try {
+      response = await _dio.get<Map<String, dynamic>>(
+        apiUrl,
+        options: Options(
+          receiveTimeout: const Duration(seconds: 20),
+          headers: const {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'cat-ball-updater',
+          },
+        ),
+      );
+    } on DioException catch (err) {
+      throw StateError(formatUpdateError(err));
+    }
 
     final data = response.data;
     if (data == null) {
@@ -145,6 +151,16 @@ class AppUpdateService {
     }
 
     final filePath = p.join(targetDir.path, p.basename(asset.name));
+    final finalFile = File(filePath);
+    // 若本地已缓存完整且通过 SHA-256 校验的安装包，直接复用免去重复下载
+    if (await finalFile.exists() &&
+        expectedSha256 != null &&
+        expectedSha256.trim().isNotEmpty &&
+        await verifyFileSha256(finalFile, expectedSha256)) {
+      onProgress?.call(asset.sizeBytes, asset.sizeBytes);
+      return finalFile;
+    }
+
     final tempFile = File('$filePath.part');
     if (await tempFile.exists()) {
       await tempFile.delete();
@@ -153,6 +169,7 @@ class AppUpdateService {
     await _dio.download(
       asset.downloadUrl,
       tempFile.path,
+      options: Options(receiveTimeout: const Duration(minutes: 10)),
       onReceiveProgress: onProgress,
       cancelToken: cancelToken,
       deleteOnError: true,
@@ -166,7 +183,6 @@ class AppUpdateService {
       }
     }
 
-    final finalFile = File(filePath);
     if (await finalFile.exists()) {
       await finalFile.delete();
     }
@@ -297,6 +313,30 @@ class AppUpdateService {
     return digest == expectedHex.trim().toLowerCase();
   }
 
+  /// 将 GitHub API / 下载阶段常见异常归约为简洁可读提示
+  static String formatUpdateError(Object error) {
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      if (code == 404) {
+        return '暂未检测到已发布的正式 Release（请确认仓库已公开并至少发布过一个正式版本）';
+      }
+      if (code == 403 || code == 429) {
+        return 'GitHub 接口请求触发频率限制，请稍后再试';
+      }
+      if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout) {
+        return '连接 GitHub 超时，请检查网络或代理设置后重试';
+      }
+      if (error.type == DioExceptionType.connectionError) {
+        return '无法连接到 GitHub，请检查网络连接或代理设置';
+      }
+      return error.message ?? '更新检查失败，请稍后重试';
+    }
+    if (error is StateError) return error.message;
+    return '$error';
+  }
+
   Future<String?> _fetchExpectedSha256(
     String checksumUrl,
     String assetName,
@@ -304,7 +344,10 @@ class AppUpdateService {
     try {
       final res = await _dio.get<String>(
         checksumUrl,
-        options: Options(responseType: ResponseType.plain),
+        options: Options(
+          responseType: ResponseType.plain,
+          receiveTimeout: const Duration(seconds: 15),
+        ),
       );
       if (res.data == null) return null;
       return parseSha256FromChecksums(res.data!, assetName);
@@ -360,7 +403,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       if (!silent) {
         state = state.copyWith(
           status: UpdateStatus.error,
-          errorMessage: '$err',
+          errorMessage: AppUpdateService.formatUpdateError(err),
         );
       }
       return null;
@@ -413,11 +456,14 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       } else {
         state = state.copyWith(
           status: UpdateStatus.error,
-          errorMessage: err.message ?? '下载失败',
+          errorMessage: AppUpdateService.formatUpdateError(err),
         );
       }
     } catch (err) {
-      state = state.copyWith(status: UpdateStatus.error, errorMessage: '$err');
+      state = state.copyWith(
+        status: UpdateStatus.error,
+        errorMessage: AppUpdateService.formatUpdateError(err),
+      );
     }
   }
 

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:cat_ball/app/theme/app_breakpoints.dart';
 import 'package:cat_ball/app/theme/app_tokens.dart';
 import 'package:cat_ball/core/database/app_database.dart';
@@ -18,6 +21,8 @@ import 'package:cat_ball/features/chat/presentation/sidebar/conversation_sidebar
 import 'package:cat_ball/features/providers/application/provider_service.dart';
 import 'package:cat_ball/features/settings/domain/app_settings.dart';
 import 'package:cat_ball/features/settings/presentation/settings_page.dart';
+import 'package:cat_ball/features/update/application/app_update_service.dart';
+import 'package:cat_ball/features/update/presentation/update_dialog.dart';
 import 'package:cat_ball/shared/extensions/context_extensions.dart';
 import 'package:cat_ball/shared/widgets/app_shell.dart';
 import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
@@ -61,6 +66,32 @@ class ChatWorkspacePage extends HookConsumerWidget {
       }
       return null;
     }, [isExpanded]);
+
+    // 桌面端与 Android 启动后延迟 4 秒静默检查 GitHub Releases 新版本（跳过测试环境与用户已忽略版本）
+    useEffect(() {
+      if ((!PlatformUtils.isDesktop && !PlatformUtils.isAndroid) ||
+          Platform.environment.containsKey('FLUTTER_TEST')) {
+        return null;
+      }
+      var cancelled = false;
+      final timer = Timer(const Duration(seconds: 4), () async {
+        if (cancelled || !context.mounted) return;
+        final info = await ref
+            .read(appUpdateControllerProvider.notifier)
+            .check(silent: true);
+        if (!cancelled &&
+            context.mounted &&
+            info != null &&
+            info.hasUpdate &&
+            !isSettingsDialogOpen.value) {
+          await showAppUpdateDialog(context);
+        }
+      });
+      return () {
+        cancelled = true;
+        timer.cancel();
+      };
+    }, const []);
 
     final activeModel = _resolveCurrentModel(
       enabledModels: enabledModels,
