@@ -1,14 +1,13 @@
+import 'package:cat_ball/app/router.dart';
+import 'package:cat_ball/app/theme/app_theme.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/l10n/app_localizations.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../core/utils/platform_utils.dart';
-import '../features/settings/domain/app_settings.dart';
-import '../l10n/app_localizations.dart';
-import 'router.dart';
-import 'theme/app_theme.dart';
-import 'theme/app_tokens.dart';
 
 /// Gomao（戈矛）应用根组件
 ///

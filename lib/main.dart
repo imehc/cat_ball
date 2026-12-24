@@ -1,12 +1,11 @@
+import 'package:cat_ball/app/app.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import 'app/app.dart';
-import 'core/database/database_providers.dart';
-import 'core/logging/app_logger.dart';
-import 'core/utils/platform_utils.dart';
 
 /// Gomao（戈矛）应用启动入口
 ///

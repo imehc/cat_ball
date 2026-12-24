@@ -2,19 +2,18 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/assistants/application/assistant_service.dart';
+import 'package:cat_ball/features/tools/application/mcp_client.dart';
+import 'package:cat_ball/features/tools/application/skill_registry_service.dart';
+import 'package:cat_ball/features/tools/domain/tool_configs.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/protocols/llm_registry.dart';
+import 'package:cat_ball/shared/widgets/file_diff_preview.dart';
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
-
-import '../../../core/utils/platform_utils.dart';
-import '../../../protocols/llm_protocol.dart';
-import '../../../protocols/llm_registry.dart';
-import '../../../shared/widgets/file_diff_preview.dart';
-import '../../assistants/application/assistant_service.dart';
-import '../domain/tool_configs.dart';
-import 'mcp_client.dart';
-import 'skill_registry_service.dart';
 
 const _uuid = Uuid();
 

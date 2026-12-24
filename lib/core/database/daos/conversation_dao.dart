@@ -1,8 +1,7 @@
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/tables/conversations_table.dart';
+import 'package:cat_ball/core/database/tables/messages_table.dart';
 import 'package:drift/drift.dart';
-
-import '../app_database.dart';
-import '../tables/conversations_table.dart';
-import '../tables/messages_table.dart';
 
 part 'conversation_dao.g.dart';
 

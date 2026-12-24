@@ -1,11 +1,10 @@
 import 'dart:async';
 
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/chat/presentation/markdown/gomao_markdown.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/utils/text_utils.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../markdown/gomao_markdown.dart';
 
 /// 深度思考 / 思维链（Thinking / Reasoning）可折叠展示卡片
 ///

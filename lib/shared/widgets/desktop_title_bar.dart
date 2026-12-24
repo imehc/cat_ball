@@ -1,9 +1,8 @@
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:window_manager/window_manager.dart';
-
-import '../../app/theme/app_breakpoints.dart';
-import '../../app/theme/app_tokens.dart';
-import '../../core/utils/platform_utils.dart';
 
 /// 桌面端自定义窗口标题栏组件
 ///

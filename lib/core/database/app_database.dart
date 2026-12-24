@@ -1,18 +1,17 @@
+import 'package:cat_ball/core/database/daos/assistant_dao.dart';
+import 'package:cat_ball/core/database/daos/attachment_dao.dart';
+import 'package:cat_ball/core/database/daos/conversation_dao.dart';
+import 'package:cat_ball/core/database/daos/message_dao.dart';
+import 'package:cat_ball/core/database/daos/provider_dao.dart';
+import 'package:cat_ball/core/database/tables/assistants_table.dart';
+import 'package:cat_ball/core/database/tables/attachments_table.dart';
+import 'package:cat_ball/core/database/tables/conversations_table.dart';
+import 'package:cat_ball/core/database/tables/messages_table.dart';
+import 'package:cat_ball/core/database/tables/model_configs_table.dart';
+import 'package:cat_ball/core/database/tables/providers_table.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift_flutter/drift_flutter.dart';
-
-import 'daos/assistant_dao.dart';
-import 'daos/attachment_dao.dart';
-import 'daos/conversation_dao.dart';
-import 'daos/message_dao.dart';
-import 'daos/provider_dao.dart';
-import 'tables/assistants_table.dart';
-import 'tables/attachments_table.dart';
-import 'tables/conversations_table.dart';
-import 'tables/messages_table.dart';
-import 'tables/providers_table.dart';
-import 'tables/model_configs_table.dart';
 
 part 'app_database.g.dart';
 

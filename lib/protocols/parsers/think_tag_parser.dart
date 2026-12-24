@@ -1,4 +1,4 @@
-import '../llm_protocol.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
 
 /// 流式 `<think>...</think>` / `<thought>...</thought>` 思维链标签拆分状态机
 ///

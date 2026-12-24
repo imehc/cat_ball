@@ -1,12 +1,11 @@
 import 'dart:io';
 
+import 'package:cat_ball/core/logging/app_logger.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
-
-import '../logging/app_logger.dart';
 
 /// 平台判断与窗口/系统栏适配工具
 ///

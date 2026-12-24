@@ -1,10 +1,9 @@
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/storage/attachment_storage.dart';
+import 'package:cat_ball/core/storage/preferences_storage.dart';
+import 'package:cat_ball/core/storage/secure_storage.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../storage/attachment_storage.dart';
-import '../storage/preferences_storage.dart';
-import '../storage/secure_storage.dart';
-import 'app_database.dart';
 
 part 'database_providers.g.dart';
 

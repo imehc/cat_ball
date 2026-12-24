@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import '../../../protocols/llm_protocol.dart';
-import 'conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
 
 /// Agent 执行权限模式（对应底部操作栏权限选择器）
 enum AgentPermissionMode {

@@ -4,6 +4,17 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/protocols/llm_registry.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -11,18 +22,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
-
-import '../../../core/database/app_database.dart';
-import '../../../core/database/database_providers.dart';
-import '../../../core/network/llm_exception.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../core/utils/text_utils.dart';
-import '../../../protocols/llm_protocol.dart';
-import '../../../protocols/llm_registry.dart';
-import '../../providers/application/provider_service.dart';
-import '../domain/conversation_branch.dart';
-import '../domain/conversation_parameters.dart';
-import '../domain/message_block.dart';
 
 /// 解耦的语音录制与语音转文字（STT）服务
 ///

@@ -1,11 +1,10 @@
+import 'package:cat_ball/app/theme/app_theme.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-
-import '../../../app/theme/app_theme.dart';
-import '../../../core/database/database_providers.dart';
-import '../../../core/utils/platform_utils.dart';
 
 part 'app_settings.freezed.dart';
 part 'app_settings.g.dart';

@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-
-import '../../app/theme/app_tokens.dart';
-import '../../core/utils/platform_utils.dart';
-import '../extensions/context_extensions.dart';
 
 /// 专用 MCP 连接器/插件图标（替代普通链接图标，清晰表达工具连接能力）
 class McpConnectorIcon extends StatelessWidget {

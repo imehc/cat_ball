@@ -1,6 +1,5 @@
+import 'package:cat_ball/core/database/tables/conversations_table.dart';
 import 'package:drift/drift.dart';
-
-import 'conversations_table.dart';
 
 /// 对话消息表（`messages`）
 ///

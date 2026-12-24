@@ -1,22 +1,21 @@
 import 'dart:io';
 
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
-
-import '../../../../app/theme/app_breakpoints.dart';
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/database/app_database.dart';
-import '../../../../core/utils/platform_utils.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../../shared/widgets/gomao_toast.dart';
-import '../../application/chat_controller.dart';
-import '../../application/conversation_providers.dart';
-import '../../domain/workspace.dart';
 
 /// 在系统文件管理器中打开指定工作区目录（macOS Finder / Windows Explorer / Linux 文件管理器）
 Future<void> revealFolderInFileManager(String directoryPath) async {

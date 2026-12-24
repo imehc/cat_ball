@@ -7,6 +7,7 @@ import 'package:cat_ball/features/chat/domain/message_block.dart';
 import 'package:cat_ball/features/chat/presentation/markdown/gomao_markdown.dart';
 import 'package:cat_ball/features/chat/presentation/messages/message_list_view.dart';
 import 'package:cat_ball/features/chat/presentation/messages/thinking_card.dart';
+import 'package:cat_ball/features/chat/presentation/preview/artifact_preview_panel.dart';
 import 'package:cat_ball/l10n/app_localizations.dart';
 import 'package:cat_ball/shared/widgets/file_diff_preview.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -371,5 +372,70 @@ void main() => print('Gomao');
     expect(addedInHunk[0].inlineSegments, isNotEmpty);
     expect(addedInHunk[3].inlineSegments, isEmpty);
     expect(addedInHunk[4].inlineSegments, isNotEmpty);
+  });
+
+  testWidgets('ArtifactPreviewPayload 识别 HTML/Mermaid/SVG，Markdown 代码块展示预览入口', (
+    tester,
+  ) async {
+    final htmlPayload = ArtifactPreviewPayload.tryFromCodeBlock(
+      '<!DOCTYPE html><html><head><title>粒子动画</title></head><body><canvas></canvas></body></html>',
+      'html',
+    );
+    expect(htmlPayload, isNotNull);
+    expect(htmlPayload!.kind, ArtifactPreviewKind.html);
+    expect(htmlPayload.title, '粒子动画');
+    expect(
+      buildPreviewHtmlDocument(htmlPayload, isDark: true),
+      contains('<canvas></canvas>'),
+    );
+
+    final mermaidPayload = ArtifactPreviewPayload.tryFromCodeBlock(
+      'flowchart TD\n  A[Start] --> B[End]',
+      'mermaid',
+    );
+    expect(mermaidPayload, isNotNull);
+    expect(mermaidPayload!.kind, ArtifactPreviewKind.mermaid);
+    expect(mermaidPayload.title, 'Flowchart');
+    expect(
+      buildPreviewHtmlDocument(mermaidPayload, isDark: true),
+      contains('mermaid.min.js'),
+    );
+
+    final svgPayload = ArtifactPreviewPayload.tryFromCodeBlock(
+      '<svg viewBox="0 0 100 100"><title>Logo</title><circle cx="50" cy="50" r="40"/></svg>',
+      'svg',
+    );
+    expect(svgPayload, isNotNull);
+    expect(svgPayload!.kind, ArtifactPreviewKind.svg);
+    expect(svgPayload.title, 'Logo');
+
+    // 普通代码语言不应显示预览按钮
+    expect(
+      ArtifactPreviewPayload.tryFromCodeBlock('void main() {}', 'dart'),
+      isNull,
+    );
+
+    // 验证 Markdown 内渲染 HTML 与 Mermaid 代码块时均出现「预览」按钮，且 Base64 内联图片可正常渲染
+    const tinyPngB64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const md = '''
+![像素点](data:image/png;base64,$tinyPngB64)
+
+```html
+<div style="color:red">Hello</div>
+```
+
+```mermaid
+sequenceDiagram
+  Alice->>Bob: Hi
+```
+''';
+    await tester.pumpWidget(
+      ProviderScope(child: wrapWidget(const GomaoMarkdownBody(data: md))),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('预览'), findsNWidgets(2));
+    expect(find.byType(Image), findsOneWidget);
   });
 }

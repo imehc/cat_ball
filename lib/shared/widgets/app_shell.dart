@@ -1,9 +1,8 @@
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-
-import '../../app/theme/app_breakpoints.dart';
-import '../../app/theme/app_tokens.dart';
-import '../../core/utils/platform_utils.dart';
 
 /// 跨平台自适应主工作区壳层（Adaptive Shell）
 ///

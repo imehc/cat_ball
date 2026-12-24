@@ -1,9 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-
-import '../extensions/context_extensions.dart';
 
 /// 常见大模型品牌标识分类
 enum ModelBrand {

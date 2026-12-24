@@ -1,3 +1,20 @@
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_theme.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/assistants/presentation/assistants_settings_view.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/features/providers/presentation/providers_settings_view.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/features/settings/presentation/data_sync_settings_view.dart';
+import 'package:cat_ball/features/tools/presentation/tools_settings_view.dart';
+import 'package:cat_ball/features/update/application/app_update_service.dart';
+import 'package:cat_ball/features/update/domain/app_update_info.dart';
+import 'package:cat_ball/features/update/presentation/update_dialog.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/desktop_title_bar.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -5,24 +22,6 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-import '../../../app/theme/app_breakpoints.dart';
-import '../../../app/theme/app_theme.dart';
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/desktop_title_bar.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../../assistants/presentation/assistants_settings_view.dart';
-import '../../providers/application/provider_service.dart';
-import '../../providers/presentation/providers_settings_view.dart';
-import '../../tools/presentation/tools_settings_view.dart';
-import '../../update/application/app_update_service.dart';
-import '../../update/domain/app_update_info.dart';
-import '../../update/presentation/update_dialog.dart';
-import '../domain/app_settings.dart';
-import 'data_sync_settings_view.dart';
 
 /// 设置中心分组枚举
 enum SettingsSection { general, providers, assistants, tools, data, about }

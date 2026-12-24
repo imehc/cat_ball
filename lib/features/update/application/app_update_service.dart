@@ -1,5 +1,11 @@
 import 'dart:io';
 
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/core/utils/semver_utils.dart';
+import 'package:cat_ball/features/update/domain/app_update_info.dart';
+import 'package:cat_ball/protocols/llm_registry.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -8,13 +14,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-import '../../../core/database/database_providers.dart';
-import '../../../core/logging/app_logger.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../core/utils/semver_utils.dart';
-import '../../../protocols/llm_registry.dart';
-import '../domain/app_update_info.dart';
 
 /// 桌面端与安卓应用内更新服务
 ///

@@ -1,12 +1,11 @@
 import 'dart:convert';
 
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
-
-import '../database/database_providers.dart';
-import '../logging/app_logger.dart';
-import '../utils/platform_utils.dart';
 
 /// macOS 沙盒目录安全书签（Security-Scoped Bookmark）持久化与自动恢复服务
 ///

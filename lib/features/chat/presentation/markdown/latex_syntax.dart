@@ -1,9 +1,8 @@
+import 'package:cat_ball/app/theme/app_tokens.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as m;
 import 'package:markdown_widget/markdown_widget.dart';
-
-import '../../../../app/theme/app_tokens.dart';
 
 const _latexTag = 'gomao_latex';
 

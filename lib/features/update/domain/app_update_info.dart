@@ -1,4 +1,4 @@
-import '../../../core/utils/semver_utils.dart';
+import 'package:cat_ball/core/utils/semver_utils.dart';
 
 /// Release 中的单个平台安装包资产元数据
 class AppReleaseAsset {

@@ -1,7 +1,6 @@
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-
-import '../../core/utils/platform_utils.dart';
-import 'app_tokens.dart';
 
 /// 应用外观主题模式
 enum AppThemeMode {

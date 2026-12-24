@@ -1,10 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cat_ball/core/logging/app_logger.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-
-import '../logging/app_logger.dart';
 
 /// 统一的 `Dio` HTTP 客户端构造工厂
 ///

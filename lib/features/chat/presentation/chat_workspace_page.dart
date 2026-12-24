@@ -1,34 +1,34 @@
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/attachments/application/attachment_picker_service.dart';
+import 'package:cat_ball/features/attachments/presentation/attachment_widgets.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/application/voice_and_export_service.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
+import 'package:cat_ball/features/chat/presentation/composer/chat_composer.dart';
+import 'package:cat_ball/features/chat/presentation/composer/model_picker_sheet.dart';
+import 'package:cat_ball/features/chat/presentation/messages/message_list_view.dart';
+import 'package:cat_ball/features/chat/presentation/preview/artifact_preview_panel.dart';
+import 'package:cat_ball/features/chat/presentation/sidebar/conversation_sidebar.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/features/settings/presentation/settings_page.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/app_shell.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/desktop_title_bar.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:collection/collection.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../../../app/theme/app_breakpoints.dart';
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/database/app_database.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/app_shell.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/desktop_title_bar.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../../attachments/application/attachment_picker_service.dart';
-import '../../attachments/presentation/attachment_widgets.dart';
-import '../../providers/application/provider_service.dart';
-import '../../settings/domain/app_settings.dart';
-import '../../settings/presentation/settings_page.dart';
-import '../application/chat_controller.dart';
-import '../application/conversation_providers.dart';
-import '../application/voice_and_export_service.dart';
-import '../domain/conversation_branch.dart';
-import '../domain/conversation_parameters.dart';
-import '../domain/workspace.dart';
-import 'composer/chat_composer.dart';
-import 'composer/model_picker_sheet.dart';
-import 'messages/message_list_view.dart';
-import 'sidebar/conversation_sidebar.dart';
 
 /// 主对话工作区页面（支持本地文件夹工作区、顶部可编辑对话标题与内联权限审批）
 class ChatWorkspacePage extends HookConsumerWidget {
@@ -43,9 +43,14 @@ class ChatWorkspacePage extends HookConsumerWidget {
     final streamingMap = ref.watch(chatControllerProvider);
     final workspaces = ref.watch(workspacesProvider);
     final activeWorkspaceId = ref.watch(activeWorkspaceIdProvider);
+    final artifactState = ref.watch(activeArtifactPreviewProvider);
 
     final drawerOpen = useState(false);
     final isSettingsDialogOpen = useState(false);
+    // 使用固定像素宽（而非容器百分比），收起/展开左侧会话栏时右侧 WKWebView 宽度恒定不变，彻底消除重绘留白与卡顿
+    final artifactPaneWidth = useState(500.0);
+    final artifactResizerHovered = useState(false);
+    final artifactResizerDragging = useState(false);
     final searchFocusNode = useFocusNode();
     final isExpanded = context.isExpandedLayout;
     final tokens = context.tokens;
@@ -81,6 +86,7 @@ class ChatWorkspacePage extends HookConsumerWidget {
         : streamingMap[activeConvId];
 
     void handleNewChat() {
+      ref.read(activeArtifactPreviewProvider.notifier).clear();
       ref.read(activeWorkspaceIdProvider.notifier).select(null);
       ref.read(activeConversationIdProvider.notifier).select(null);
       ref.read(chatDraftProvider.notifier).resetForNewChat();
@@ -90,6 +96,9 @@ class ChatWorkspacePage extends HookConsumerWidget {
     }
 
     void handleSelectConversation(String id) {
+      if (id != activeConvId) {
+        ref.read(activeArtifactPreviewProvider.notifier).clear();
+      }
       ref.read(activeConversationIdProvider.notifier).select(id);
       if (!isExpanded) {
         drawerOpen.value = false;
@@ -97,6 +106,7 @@ class ChatWorkspacePage extends HookConsumerWidget {
     }
 
     void handleSelectWorkspace(String workspaceId) {
+      ref.read(activeArtifactPreviewProvider.notifier).clear();
       ref.read(activeWorkspaceIdProvider.notifier).select(workspaceId);
       ref.read(activeConversationIdProvider.notifier).select(null);
       ref.read(chatDraftProvider.notifier).resetForNewChat();
@@ -188,23 +198,121 @@ class ChatWorkspacePage extends HookConsumerWidget {
         onNewChat: handleNewChat,
         onOpenSettings: () => handleOpenSettings(),
         onFocusSearch: handleFocusSearch,
-        body: _WorkspaceMainArea(
-          activeConversation: activeConversation,
-          activeWorkspace: activeWorkspace,
-          conversationWorkspace: conversationWorkspace,
-          activeModel: activeModel,
-          streamingMessage: streamingMessage,
-          sidebarCollapsed: settings.sidebarCollapsed,
-          isExpanded: isExpanded,
-          enableFileDrop: !isSettingsDialogOpen.value,
-          onToggleSidebar: handleToggleSidebar,
-          onNewChat: handleNewChat,
-          onPickModel: handlePickModel,
-          onSelectConversation: handleSelectConversation,
-          onSelectWorkspace: handleSelectWorkspace,
-          onOpenProviderSettings: () =>
-              handleOpenSettings(SettingsSection.providers),
-          onOpenMcpSettings: () => handleOpenSettings(SettingsSection.tools),
+        body: LayoutBuilder(
+          builder: (bodyCtx, bodyConstraints) {
+            final mainArea = _WorkspaceMainArea(
+              activeConversation: activeConversation,
+              activeWorkspace: activeWorkspace,
+              conversationWorkspace: conversationWorkspace,
+              activeModel: activeModel,
+              streamingMessage: streamingMessage,
+              sidebarCollapsed: settings.sidebarCollapsed,
+              isExpanded: isExpanded,
+              enableFileDrop: !isSettingsDialogOpen.value,
+              onToggleSidebar: handleToggleSidebar,
+              onNewChat: handleNewChat,
+              onPickModel: handlePickModel,
+              onSelectConversation: handleSelectConversation,
+              onSelectWorkspace: handleSelectWorkspace,
+              onOpenProviderSettings: () =>
+                  handleOpenSettings(SettingsSection.providers),
+              onOpenMcpSettings: () =>
+                  handleOpenSettings(SettingsSection.tools),
+            );
+
+            final canHostDesktopSplit =
+                PlatformUtils.isDesktop && bodyConstraints.maxWidth >= 720;
+            if (!canHostDesktopSplit) {
+              return mainArea;
+            }
+
+            final isPreviewOpen =
+                artifactState.isOpen && artifactState.payload != null;
+            final totalW = bodyConstraints.maxWidth;
+            const minPreviewW = 360.0;
+            final maxPreviewW = (totalW - 340.0).clamp(minPreviewW, 860.0);
+            final previewW = artifactPaneWidth.value.clamp(
+              minPreviewW,
+              maxPreviewW,
+            );
+            final targetPreviewW = isPreviewOpen ? previewW : 0.0;
+
+            return Row(
+              children: [
+                Expanded(child: mainArea),
+                if (isPreviewOpen)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.resizeColumn,
+                    onEnter: (_) => artifactResizerHovered.value = true,
+                    onExit: (_) => artifactResizerHovered.value = false,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragStart: (_) {
+                        artifactResizerDragging.value = true;
+                      },
+                      onHorizontalDragUpdate: (details) {
+                        final nextW = (previewW - details.delta.dx).clamp(
+                          minPreviewW,
+                          maxPreviewW,
+                        );
+                        artifactPaneWidth.value = nextW;
+                      },
+                      onHorizontalDragEnd: (_) {
+                        artifactResizerDragging.value = false;
+                      },
+                      onHorizontalDragCancel: () {
+                        artifactResizerDragging.value = false;
+                      },
+                      child: SizedBox(
+                        width: 5,
+                        height: double.infinity,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            width:
+                                artifactResizerHovered.value ||
+                                    artifactResizerDragging.value
+                                ? 2.0
+                                : 0.6,
+                            color:
+                                artifactResizerHovered.value ||
+                                    artifactResizerDragging.value
+                                ? tokens.accent.withValues(alpha: 0.6)
+                                : tokens.border,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                // 与左侧侧边栏一致的 200ms easeOutCubic 滑入/收起动画；内层 OverflowBox 锁定目标宽，动画期间不重复 resize WKWebView
+                AnimatedContainer(
+                  duration: artifactResizerDragging.value
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  width: targetPreviewW,
+                  clipBehavior: Clip.hardEdge,
+                  decoration: BoxDecoration(color: tokens.canvas),
+                  child: artifactState.payload == null
+                      ? const SizedBox.shrink()
+                      : IgnorePointer(
+                          ignoring: !isPreviewOpen,
+                          child: OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: previewW,
+                            maxWidth: previewW,
+                            child: ArtifactPreviewPanel(
+                              payload: artifactState.payload!,
+                              onClose: () => ref
+                                  .read(activeArtifactPreviewProvider.notifier)
+                                  .collapse(),
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -450,6 +558,28 @@ class _WorkspaceMainArea extends HookConsumerWidget {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (PlatformUtils.isDesktop)
+                    Consumer(
+                      builder: (ctx, ref, _) {
+                        final art = ref.watch(activeArtifactPreviewProvider);
+                        if (!art.hasArtifact || art.isOpen) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: DesktopIconButton(
+                            icon: CupertinoIcons.sidebar_right,
+                            iconSize: 16,
+                            color: tokens.accent,
+                            semanticLabel:
+                                '${l10n.artifactPreviewButton} · ${art.payload!.title}',
+                            onTap: () => ref
+                                .read(activeArtifactPreviewProvider.notifier)
+                                .expand(),
+                          ),
+                        );
+                      },
+                    ),
                   if (showChatList)
                     DesktopIconButton(
                       icon: CupertinoIcons.share,

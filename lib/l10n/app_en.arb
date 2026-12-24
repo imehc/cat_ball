@@ -366,5 +366,21 @@
   "streamingStatusThinking": "Thinking",
   "streamingStatusRunningTool": "Running tool",
   "streamingStatusGenerating": "Generating",
-  "streamingStatusAnalyzing": "Analyzing"
+  "streamingStatusAnalyzing": "Analyzing",
+  "artifactPreviewButton": "Preview",
+  "artifactPreviewTab": "Preview",
+  "artifactCodeTab": "Code",
+  "artifactRefreshTooltip": "Replay / Refresh",
+  "artifactDesktopViewportTooltip": "Desktop viewport",
+  "artifactMobileViewportTooltip": "Mobile viewport (390px)",
+  "artifactOpenInBrowserTooltip": "Open in browser",
+  "artifactDownloadTooltip": "Export file",
+  "artifactSavedToast": "File exported",
+  "artifactWebViewFallbackTitle": "Embedded WebView is unavailable on this desktop platform",
+  "artifactWebViewFallbackSubtitle": "Open in your system browser for full interactive animations and Mermaid diagrams, or switch to Code view.",
+  "artifactImageLoadFailed": "Unable to load image",
+  "artifactLinesCount": "{count} lines",
+  "artifactPreviewing": "Viewing",
+  "artifactToggleCode": "Toggle code",
+  "artifactCardHint": "Click to open live preview"
 }

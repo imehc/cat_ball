@@ -3,6 +3,27 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/storage/folder_bookmark_service.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/attachments/application/attachment_picker_service.dart';
+import 'package:cat_ball/features/attachments/presentation/attachment_widgets.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/application/voice_and_export_service.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
+import 'package:cat_ball/features/chat/presentation/composer/conversation_settings_dialog.dart';
+import 'package:cat_ball/features/chat/presentation/sidebar/conversation_sidebar.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/features/tools/domain/tool_configs.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/file_diff_preview.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
+import 'package:cat_ball/shared/widgets/model_brand_icon.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,28 +31,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
-
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/database/app_database.dart';
-import '../../../../core/network/llm_exception.dart';
-import '../../../../core/storage/folder_bookmark_service.dart';
-import '../../../../core/utils/platform_utils.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../../shared/widgets/file_diff_preview.dart';
-import '../../../../shared/widgets/gomao_toast.dart';
-import '../../../../shared/widgets/model_brand_icon.dart';
-import '../../../attachments/application/attachment_picker_service.dart';
-import '../../../attachments/presentation/attachment_widgets.dart';
-import '../../../settings/domain/app_settings.dart';
-import '../../../tools/domain/tool_configs.dart';
-import '../../application/chat_controller.dart';
-import '../../application/voice_and_export_service.dart';
-import '../../domain/conversation_branch.dart';
-import '../../domain/conversation_parameters.dart';
-import '../../domain/workspace.dart';
-import '../sidebar/conversation_sidebar.dart';
-import 'conversation_settings_dialog.dart';
 
 /// 现代多行复合对话输入面板
 ///

@@ -1,20 +1,19 @@
+import 'package:cat_ball/app/theme/app_theme.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../../../app/theme/app_theme.dart';
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/database/app_database.dart';
-import '../../../core/logging/app_logger.dart';
-import '../../../core/network/llm_exception.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../protocols/llm_protocol.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../application/provider_service.dart';
 
 /// 服务商与模型管理主视图
 class ProvidersSettingsView extends HookConsumerWidget {

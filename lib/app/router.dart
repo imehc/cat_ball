@@ -1,8 +1,7 @@
+import 'package:cat_ball/features/chat/presentation/chat_workspace_page.dart';
+import 'package:cat_ball/features/settings/presentation/settings_page.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:go_router/go_router.dart';
-
-import '../features/chat/presentation/chat_workspace_page.dart';
-import '../features/settings/presentation/settings_page.dart';
 
 /// 构建 Gomao（戈矛）声明式路由实例
 ///

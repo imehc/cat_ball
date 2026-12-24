@@ -1,15 +1,14 @@
 import 'dart:io';
 
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/attachments/application/file_processor.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:path/path.dart' as p;
-
-import '../../../core/logging/app_logger.dart';
-import '../../../core/utils/platform_utils.dart';
-import 'file_processor.dart';
 
 /// 附件选择结果封装（包含成功处理的附件列表、因超限跳过数与读取失败数）
 class PickAttachmentsResult {

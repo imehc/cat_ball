@@ -1,8 +1,7 @@
 import 'dart:convert';
 
+import 'package:cat_ball/core/logging/app_logger.dart';
 import 'package:dio/dio.dart';
-
-import '../logging/app_logger.dart';
 
 /// 大模型请求结构化错误分类
 enum LlmErrorKind {

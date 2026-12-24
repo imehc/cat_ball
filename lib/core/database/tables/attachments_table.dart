@@ -1,6 +1,5 @@
+import 'package:cat_ball/core/database/tables/messages_table.dart';
 import 'package:drift/drift.dart';
-
-import 'messages_table.dart';
 
 /// 附件索引表（`attachments`）
 ///

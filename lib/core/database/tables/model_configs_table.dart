@@ -1,6 +1,5 @@
+import 'package:cat_ball/core/database/tables/providers_table.dart';
 import 'package:drift/drift.dart';
-
-import 'providers_table.dart';
 
 /// 模型配置表（`model_configs`）
 ///

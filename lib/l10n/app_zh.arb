@@ -366,5 +366,21 @@
   "streamingStatusThinking": "思考中",
   "streamingStatusRunningTool": "调用工具中",
   "streamingStatusGenerating": "生成中",
-  "streamingStatusAnalyzing": "分析中"
+  "streamingStatusAnalyzing": "分析中",
+  "artifactPreviewButton": "预览",
+  "artifactPreviewTab": "预览",
+  "artifactCodeTab": "代码",
+  "artifactRefreshTooltip": "重新运行 / 刷新",
+  "artifactDesktopViewportTooltip": "桌面宽屏视图",
+  "artifactMobileViewportTooltip": "手机竖屏视图 (390px)",
+  "artifactOpenInBrowserTooltip": "在浏览器中打开",
+  "artifactDownloadTooltip": "保存导出文件",
+  "artifactSavedToast": "文件已导出",
+  "artifactWebViewFallbackTitle": "当前桌面平台暂不支持内嵌 WebView 渲染",
+  "artifactWebViewFallbackSubtitle": "可点击下方按钮在系统浏览器中直接运行完整动画与流程图，或切换查看源码。",
+  "artifactImageLoadFailed": "图片加载失败",
+  "artifactLinesCount": "{count} 行",
+  "artifactPreviewing": "预览中",
+  "artifactToggleCode": "展开 / 收起代码",
+  "artifactCardHint": "点击打开实时预览"
 }

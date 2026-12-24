@@ -2,23 +2,22 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:cat_ball/app/theme/app_theme.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/attachments/application/file_processor.dart';
+import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
-
-import '../../../app/theme/app_theme.dart';
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/database/app_database.dart';
-import '../../../core/database/database_providers.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../core/utils/text_utils.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../../chat/domain/message_block.dart';
-import '../application/file_processor.dart';
 
 /// 待发送附件列表状态（供输入框按钮、桌面拖拽区与剪贴板贴图共享写入）
 class PendingAttachmentsNotifier extends Notifier<List<DraftAttachment>> {
@@ -725,41 +724,48 @@ class _PersistedAttachmentCard extends HookWidget {
   }
 }
 
-/// 图片灯箱条目元数据
+/// 图片灯箱条目元数据（支持内存字节 [bytes] 或网络图片链接 [imageUrl]）
 class LightboxImageItem {
   const LightboxImageItem({
     required this.id,
-    required this.bytes,
+    this.bytes,
+    this.imageUrl,
     required this.fileName,
     this.sizeBytes,
     this.width,
     this.height,
-  });
+  }) : assert(bytes != null || imageUrl != null);
 
   final String id;
-  final Uint8List bytes;
+  final Uint8List? bytes;
+  final String? imageUrl;
   final String fileName;
   final int? sizeBytes;
   final int? width;
   final int? height;
 }
 
-/// 全屏图片缩放灯箱（单图快捷入口）
+/// 全屏图片缩放灯箱（单图快捷入口，支持内存字节或网络 URL）
 Future<void> showImageLightbox(
   BuildContext context, {
-  required Uint8List bytes,
+  Uint8List? bytes,
+  String? imageUrl,
   required String fileName,
   int? sizeBytes,
   int? width,
   int? height,
   VoidCallback? onRemove,
 }) {
+  if (bytes == null && (imageUrl == null || imageUrl.trim().isEmpty)) {
+    return Future.value();
+  }
   return showImageGalleryLightbox(
     context,
     items: [
       LightboxImageItem(
         id: 'single',
         bytes: bytes,
+        imageUrl: imageUrl,
         fileName: fileName,
         sizeBytes: sizeBytes,
         width: width,
@@ -1032,10 +1038,26 @@ class _ImageLightboxOverlayState extends State<_ImageLightboxOverlay>
                               padding: EdgeInsets.all(
                                 PlatformUtils.isDesktop ? 32 : 0,
                               ),
-                              child: Image.memory(
-                                item.bytes,
-                                fit: BoxFit.contain,
-                              ),
+                              child: item.bytes != null
+                                  ? Image.memory(
+                                      item.bytes!,
+                                      fit: BoxFit.contain,
+                                    )
+                                  : Image.network(
+                                      item.imageUrl!,
+                                      fit: BoxFit.contain,
+                                      loadingBuilder: (_, child, progress) =>
+                                          progress == null
+                                          ? child
+                                          : const CupertinoActivityIndicator(
+                                              color: CupertinoColors.white,
+                                            ),
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        CupertinoIcons.photo,
+                                        size: 40,
+                                        color: CupertinoColors.systemGrey,
+                                      ),
+                                    ),
                             ),
                           ),
                         );

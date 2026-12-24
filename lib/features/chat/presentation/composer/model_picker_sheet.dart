@@ -1,21 +1,20 @@
 import 'dart:async';
 
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/model_brand_icon.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/database/app_database.dart';
-import '../../../../core/utils/text_utils.dart';
-import '../../../../protocols/llm_protocol.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../../shared/widgets/model_brand_icon.dart';
-import '../../../providers/application/provider_service.dart';
-import '../../application/chat_controller.dart';
-import '../../application/conversation_providers.dart';
-import '../../domain/conversation_parameters.dart';
 
 /// 弹出自适应模型选择器：
 /// - 桌面端传入 [anchorKey] 时以多级级联悬浮卡片弹出（一级模型列表 → 悬浮侧边详情/参数卡 → 思考强度 / 上下文窗口子菜单）；

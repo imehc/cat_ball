@@ -1,16 +1,15 @@
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/database/app_database.dart';
-import '../../../../core/utils/text_utils.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../../shared/widgets/gomao_toast.dart';
-import '../../application/chat_controller.dart';
-import '../../domain/conversation_parameters.dart';
 
 /// 将 Token 数量格式化为紧凑人类可读字符串（如 `12.4k`、`128k`、`1m`）
 String formatCompactTokens(int tokens) => TextUtils.formatCompactTokens(tokens);

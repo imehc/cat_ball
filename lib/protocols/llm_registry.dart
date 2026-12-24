@@ -1,14 +1,13 @@
+import 'package:cat_ball/core/network/dio_factory.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/protocols/adapters/anthropic_adapter.dart';
+import 'package:cat_ball/protocols/adapters/gemini_adapter.dart';
+import 'package:cat_ball/protocols/adapters/ollama_adapter.dart';
+import 'package:cat_ball/protocols/adapters/openai_chat_adapter.dart';
+import 'package:cat_ball/protocols/adapters/openai_responses_adapter.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
 import 'package:dio/dio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-
-import '../core/network/dio_factory.dart';
-import '../core/network/llm_exception.dart';
-import 'adapters/anthropic_adapter.dart';
-import 'adapters/gemini_adapter.dart';
-import 'adapters/ollama_adapter.dart';
-import 'adapters/openai_chat_adapter.dart';
-import 'adapters/openai_responses_adapter.dart';
-import 'llm_protocol.dart';
 
 part 'llm_registry.g.dart';
 

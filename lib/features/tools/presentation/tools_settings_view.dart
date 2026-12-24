@@ -1,5 +1,13 @@
 import 'dart:convert';
 
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/features/tools/application/mcp_client.dart';
+import 'package:cat_ball/features/tools/application/skill_registry_service.dart';
+import 'package:cat_ball/features/tools/domain/tool_configs.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -7,15 +15,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
-
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/utils/platform_utils.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../application/mcp_client.dart';
-import '../application/skill_registry_service.dart';
-import '../domain/tool_configs.dart';
 
 const _uuid = Uuid();
 

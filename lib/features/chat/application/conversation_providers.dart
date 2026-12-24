@@ -1,10 +1,9 @@
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
 import 'package:drift/drift.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
-
-import '../../../core/database/app_database.dart';
-import '../../../core/database/database_providers.dart';
 
 part 'conversation_providers.g.dart';
 

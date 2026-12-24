@@ -2,6 +2,25 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/attachments/presentation/attachment_widgets.dart';
+import 'package:cat_ball/features/chat/application/chat_controller.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/chat/presentation/composer/model_picker_sheet.dart';
+import 'package:cat_ball/features/chat/presentation/markdown/gomao_markdown.dart';
+import 'package:cat_ball/features/chat/presentation/messages/thinking_card.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/file_diff_preview.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
+import 'package:cat_ball/shared/widgets/model_brand_icon.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -9,26 +28,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-import '../../../../app/theme/app_breakpoints.dart';
-import '../../../../app/theme/app_tokens.dart';
-import '../../../../core/database/app_database.dart';
-import '../../../../core/utils/platform_utils.dart';
-import '../../../../core/utils/text_utils.dart';
-import '../../../../shared/extensions/context_extensions.dart';
-import '../../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../../shared/widgets/file_diff_preview.dart';
-import '../../../../shared/widgets/gomao_toast.dart';
-import '../../../../shared/widgets/model_brand_icon.dart';
-import '../../../attachments/presentation/attachment_widgets.dart';
-import '../../../providers/application/provider_service.dart';
-import '../../../settings/domain/app_settings.dart';
-import '../../application/chat_controller.dart';
-import '../../domain/conversation_branch.dart';
-import '../../domain/message_block.dart';
-import '../composer/model_picker_sheet.dart';
-import '../markdown/gomao_markdown.dart';
-import 'thinking_card.dart';
 
 /// 现代对话消息阅读流组件
 ///
@@ -2064,8 +2063,11 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
         deltaPerFrame = 1.35;
       } else if (backlog <= 220) {
         deltaPerFrame = 2.2;
+      } else if (backlog <= 500) {
+        deltaPerFrame = (backlog / 50).clamp(3.0, 10.0);
       } else {
-        deltaPerFrame = (backlog / 55).clamp(2.8, 8.0);
+        // 大体量 HTML / 代码输出时自适应提速跟上流式进度，避免逐字队列长期滞后导致预览/阅读延迟数十秒
+        deltaPerFrame = (backlog / 16).clamp(12.0, 140.0);
       }
 
       setState(() {
@@ -2100,9 +2102,9 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
 
     final visibleSlice = widget.text.substring(0, visibleEnd);
 
-    // 处于未闭合代码块中时直接交给 Markdown 渲染器，避免显示原始 ``` 标记
+    // 处于未闭合代码块中时直接交给 Markdown 渲染器并标注 isStreaming，避免未闭合半截代码被过早点开预览
     if (_isInsideCodeFence(visibleSlice)) {
-      return GomaoMarkdownBody(data: visibleSlice);
+      return GomaoMarkdownBody(data: visibleSlice, isStreaming: true);
     }
 
     // 按最后一个换行切分：前面已结束的行用带 AST 缓存的 GomaoMarkdownBody 渲染，仅对当前活跃尾行做逐字渐显
@@ -2122,7 +2124,7 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
         activeLineRaw.contains(r'$$') ||
         activeLineRaw.contains(r'\(') ||
         activeLineRaw.contains(r'\[')) {
-      return GomaoMarkdownBody(data: visibleSlice);
+      return GomaoMarkdownBody(data: visibleSlice, isStreaming: true);
     }
 
     return Column(

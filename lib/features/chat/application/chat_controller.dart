@@ -1,30 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/storage/folder_bookmark_service.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/attachments/application/file_processor.dart';
+import 'package:cat_ball/features/chat/application/conversation_providers.dart';
+import 'package:cat_ball/features/chat/domain/conversation_branch.dart';
+import 'package:cat_ball/features/chat/domain/conversation_parameters.dart';
+import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
+import 'package:cat_ball/features/providers/application/provider_service.dart';
+import 'package:cat_ball/features/settings/domain/app_settings.dart';
+import 'package:cat_ball/features/tools/application/builtin_agent_tools.dart';
+import 'package:cat_ball/features/tools/application/mcp_client.dart';
+import 'package:cat_ball/features/tools/domain/tool_configs.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/protocols/llm_registry.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:uuid/uuid.dart';
-
-import '../../../core/database/app_database.dart';
-import '../../../core/database/database_providers.dart';
-import '../../../core/logging/app_logger.dart';
-import '../../../core/network/llm_exception.dart';
-import '../../../core/storage/folder_bookmark_service.dart';
-import '../../../core/utils/text_utils.dart';
-import '../../../protocols/llm_protocol.dart';
-import '../../../protocols/llm_registry.dart';
-import '../../attachments/application/file_processor.dart';
-import '../../providers/application/provider_service.dart';
-import '../../settings/domain/app_settings.dart';
-import '../../tools/application/builtin_agent_tools.dart';
-import '../../tools/application/mcp_client.dart';
-import '../../tools/domain/tool_configs.dart';
-import '../domain/conversation_branch.dart';
-import '../domain/conversation_parameters.dart';
-import '../domain/message_block.dart';
-import '../domain/workspace.dart';
-import 'conversation_providers.dart';
 
 const _uuid = Uuid();
 

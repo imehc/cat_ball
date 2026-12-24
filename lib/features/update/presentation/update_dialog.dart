@@ -1,15 +1,14 @@
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/utils/text_utils.dart';
+import 'package:cat_ball/features/chat/presentation/markdown/gomao_markdown.dart';
+import 'package:cat_ball/features/update/application/app_update_service.dart';
+import 'package:cat_ball/features/update/domain/app_update_info.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/utils/text_utils.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../../chat/presentation/markdown/gomao_markdown.dart';
-import '../application/app_update_service.dart';
-import '../domain/app_update_info.dart';
 
 /// 桌面端与安卓端应用内更新弹窗（展示版本日志、下载进度、SHA-256 校验与一键安装）
 Future<void> showAppUpdateDialog(BuildContext context) {

@@ -1,12 +1,11 @@
 import 'dart:convert';
 
+import 'package:cat_ball/core/network/dio_factory.dart';
+import 'package:cat_ball/core/network/llm_exception.dart';
+import 'package:cat_ball/core/network/sse_transformer.dart';
+import 'package:cat_ball/protocols/adapters/openai_chat_adapter.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
 import 'package:dio/dio.dart';
-
-import '../../core/network/dio_factory.dart';
-import '../../core/network/llm_exception.dart';
-import '../../core/network/sse_transformer.dart';
-import '../llm_protocol.dart';
-import 'openai_chat_adapter.dart';
 
 /// OpenAI 新一代 Responses API（`/responses`）协议适配器
 ///

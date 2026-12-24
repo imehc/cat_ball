@@ -1,14 +1,13 @@
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/features/assistants/application/assistant_service.dart';
+import 'package:cat_ball/protocols/llm_protocol.dart';
+import 'package:cat_ball/shared/extensions/context_extensions.dart';
+import 'package:cat_ball/shared/widgets/desktop_popup_menu.dart';
+import 'package:cat_ball/shared/widgets/gomao_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-
-import '../../../app/theme/app_tokens.dart';
-import '../../../core/database/app_database.dart';
-import '../../../protocols/llm_protocol.dart';
-import '../../../shared/extensions/context_extensions.dart';
-import '../../../shared/widgets/desktop_popup_menu.dart';
-import '../../../shared/widgets/gomao_toast.dart';
-import '../application/assistant_service.dart';
 
 /// 助手预设管理视图（嵌入设置中心的「助手预设」分区）
 class AssistantsSettingsView extends ConsumerWidget {

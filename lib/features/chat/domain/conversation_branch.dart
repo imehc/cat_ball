@@ -1,4 +1,4 @@
-import '../../../core/database/app_database.dart';
+import 'package:cat_ball/core/database/app_database.dart';
 
 /// 会话分支树持久化状态（存储于 `conversations.parametersJson['branch']`）
 ///

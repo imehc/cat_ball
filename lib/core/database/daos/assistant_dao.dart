@@ -1,7 +1,6 @@
+import 'package:cat_ball/core/database/app_database.dart';
+import 'package:cat_ball/core/database/tables/assistants_table.dart';
 import 'package:drift/drift.dart';
-
-import '../app_database.dart';
-import '../tables/assistants_table.dart';
 
 part 'assistant_dao.g.dart';
 

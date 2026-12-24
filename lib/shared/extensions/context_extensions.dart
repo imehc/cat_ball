@@ -1,8 +1,7 @@
+import 'package:cat_ball/app/theme/app_breakpoints.dart';
+import 'package:cat_ball/app/theme/app_tokens.dart';
+import 'package:cat_ball/l10n/app_localizations.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
-
-import '../../app/theme/app_breakpoints.dart';
-import '../../app/theme/app_tokens.dart';
-import '../../l10n/app_localizations.dart';
 
 /// [BuildContext] 常用快捷扩展，统一精简多语言、设计令牌与响应式断点的访问代码
 extension GomaoContextExtension on BuildContext {
