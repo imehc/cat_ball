@@ -506,6 +506,8 @@ class MessageListView extends HookConsumerWidget {
                 ? SingleChildScrollView(
                     key: viewportKey,
                     controller: scrollController,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     padding: listPadding,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -517,6 +519,8 @@ class MessageListView extends HookConsumerWidget {
                 : ListView.builder(
                     key: viewportKey,
                     controller: scrollController,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
                     padding: listPadding,
                     itemCount: totalCount,
@@ -527,6 +531,8 @@ class MessageListView extends HookConsumerWidget {
       ),
     );
 
+    final isMobileCompact = !PlatformUtils.isDesktop && context.isCompactLayout;
+
     return Stack(
       children: [
         if (PlatformUtils.isDesktop)
@@ -535,7 +541,11 @@ class MessageListView extends HookConsumerWidget {
             child: listView,
           )
         else
-          listView,
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+            child: listView,
+          ),
 
         // 右侧极简提问大纲导轨（默认收起为细短横线，鼠标悬浮展开全部提问并支持点击快速定位）
         if (showOutlineRail)
@@ -554,10 +564,10 @@ class MessageListView extends HookConsumerWidget {
             ),
           ),
 
-        // 悬浮“回到底部”圆角按钮
+        // 悬浮“回到底部”按钮（桌面端保持图标+文字胶囊；移动端使用紧凑 38×38 圆形浮钮减少正文遮挡）
         Positioned(
-          right: showOutlineRail ? 42 : 20,
-          bottom: 14,
+          right: showOutlineRail ? 42 : (isMobileCompact ? 14 : 20),
+          bottom: isMobileCompact ? 12 : 14,
           child: AnimatedOpacity(
             duration: const Duration(milliseconds: 160),
             opacity: showScrollToBottom.value ? 1.0 : 0.0,
@@ -567,43 +577,78 @@ class MessageListView extends HookConsumerWidget {
                 cursor: SystemMouseCursors.click,
                 child: GestureDetector(
                   onTap: jumpToBottom,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-                      border: Border.all(color: tokens.border, width: 0.9),
-                      boxShadow: [
-                        BoxShadow(
-                          color: CupertinoColors.black.withValues(alpha: 0.12),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          CupertinoIcons.arrow_down,
-                          size: 14,
-                          color: tokens.textPrimary,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          l10n.scrollToBottom,
-                          style: TextStyle(
+                  child: isMobileCompact
+                      ? Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: tokens.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: tokens.border,
+                              width: 0.9,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: CupertinoColors.black.withValues(
+                                  alpha: 0.14,
+                                ),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            CupertinoIcons.arrow_down,
+                            size: 16,
                             color: tokens.textPrimary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
+                          ),
+                        )
+                      : Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surface,
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusPill,
+                            ),
+                            border: Border.all(
+                              color: tokens.border,
+                              width: 0.9,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: CupertinoColors.black.withValues(
+                                  alpha: 0.12,
+                                ),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.arrow_down,
+                                size: 14,
+                                color: tokens.textPrimary,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                l10n.scrollToBottom,
+                                style: TextStyle(
+                                  color: tokens.textPrimary,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
                 ),
               ),
             ),
@@ -915,8 +960,8 @@ class _PagerArrowButtonState extends State<_PagerArrowButton> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.enabled ? widget.onTap : null,
         child: Container(
-          width: 22,
-          height: 22,
+          width: PlatformUtils.isMobile ? 34 : 22,
+          height: PlatformUtils.isMobile ? 34 : 22,
           decoration: BoxDecoration(
             color: _hovered && widget.enabled
                 ? tokens.surfaceHover
@@ -926,7 +971,7 @@ class _PagerArrowButtonState extends State<_PagerArrowButton> {
           alignment: Alignment.center,
           child: Icon(
             widget.icon,
-            size: 12.5,
+            size: PlatformUtils.isMobile ? 14 : 12.5,
             color: widget.enabled
                 ? tokens.textSecondary
                 : tokens.textTertiary.withValues(alpha: 0.4),
@@ -1073,7 +1118,11 @@ class _UserMessageTile extends HookConsumerWidget {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: 640,
-                    minWidth: editing.value ? 360 : 0,
+                    minWidth: editing.value
+                        ? math
+                              .min(360.0, MediaQuery.sizeOf(context).width - 48)
+                              .clamp(200.0, 360.0)
+                        : 0,
                   ),
                   child: GestureDetector(
                     onLongPress: editing.value || !PlatformUtils.isMobile
@@ -1570,60 +1619,101 @@ class _AssistantMessageTile extends HookConsumerWidget {
             ),
           ],
 
-          // 底部操作条（左：操作按钮 + 分支版本切换；右：严格右对齐的 Token/耗时统计）
+          // 底部操作条（桌面端：左操作按钮+分支切换、右对齐 Token/耗时统计；手机紧凑屏将统计自然置于下一行避免截断）
           const SizedBox(height: 6),
-          Row(
-            children: [
-              AnimatedOpacity(
-                duration: const Duration(milliseconds: 120),
-                opacity: showActionBar ? 1.0 : 0.45,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _InlineIconAction(
-                      icon: CupertinoIcons.doc_on_doc,
-                      tooltip: l10n.copy,
-                      onTap: handleCopy,
-                    ),
-                    _InlineIconAction(
-                      icon: CupertinoIcons.refresh,
-                      tooltip: l10n.regenerate,
-                      onTap: () => handleRegenerate(),
-                    ),
-                    _InlineIconAction(
-                      icon: CupertinoIcons.arrow_2_circlepath,
-                      tooltip: l10n.switchModelRetry,
-                      onTap: handleSwitchModelRetry,
-                    ),
-                    _InlineIconAction(
-                      icon: CupertinoIcons.trash,
-                      tooltip: l10n.delete,
-                      isDanger: true,
-                      onTap: () => ref
-                          .read(chatControllerProvider.notifier)
-                          .deleteMessage(message.id),
-                    ),
-                    _BranchPager(node: node),
-                  ],
+          if (context.isCompactLayout) ...[
+            Row(
+              children: [
+                _InlineIconAction(
+                  icon: CupertinoIcons.doc_on_doc,
+                  tooltip: l10n.copy,
+                  onTap: handleCopy,
+                ),
+                _InlineIconAction(
+                  icon: CupertinoIcons.refresh,
+                  tooltip: l10n.regenerate,
+                  onTap: () => handleRegenerate(),
+                ),
+                _InlineIconAction(
+                  icon: CupertinoIcons.arrow_2_circlepath,
+                  tooltip: l10n.switchModelRetry,
+                  onTap: handleSwitchModelRetry,
+                ),
+                _InlineIconAction(
+                  icon: CupertinoIcons.trash,
+                  tooltip: l10n.delete,
+                  isDanger: true,
+                  onTap: () => ref
+                      .read(chatControllerProvider.notifier)
+                      .deleteMessage(message.id),
+                ),
+                const Spacer(),
+                _BranchPager(node: node),
+              ],
+            ),
+            if (metaParts.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, left: 4),
+                child: Text(
+                  metaParts.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: tokens.textTertiary, fontSize: 11),
                 ),
               ),
-              if (metaParts.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    metaParts.join(' · '),
-                    textAlign: TextAlign.end,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: tokens.textTertiary,
-                      fontSize: 11.5,
-                    ),
+          ] else
+            Row(
+              children: [
+                AnimatedOpacity(
+                  duration: const Duration(milliseconds: 120),
+                  opacity: showActionBar ? 1.0 : 0.45,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _InlineIconAction(
+                        icon: CupertinoIcons.doc_on_doc,
+                        tooltip: l10n.copy,
+                        onTap: handleCopy,
+                      ),
+                      _InlineIconAction(
+                        icon: CupertinoIcons.refresh,
+                        tooltip: l10n.regenerate,
+                        onTap: () => handleRegenerate(),
+                      ),
+                      _InlineIconAction(
+                        icon: CupertinoIcons.arrow_2_circlepath,
+                        tooltip: l10n.switchModelRetry,
+                        onTap: handleSwitchModelRetry,
+                      ),
+                      _InlineIconAction(
+                        icon: CupertinoIcons.trash,
+                        tooltip: l10n.delete,
+                        isDanger: true,
+                        onTap: () => ref
+                            .read(chatControllerProvider.notifier)
+                            .deleteMessage(message.id),
+                      ),
+                      _BranchPager(node: node),
+                    ],
                   ),
                 ),
+                if (metaParts.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      metaParts.join(' · '),
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textTertiary,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
+            ),
         ],
       ),
     );

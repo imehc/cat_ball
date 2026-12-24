@@ -1236,7 +1236,7 @@ class _SkillsShBrowserDialog extends HookConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           if (errorMsg.value != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -1278,6 +1278,9 @@ class _SkillsShBrowserDialog extends HookConsumerWidget {
                     child: ListView.separated(
                       controller: listScrollController,
                       shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       itemCount: results.value.length,
                       separatorBuilder: (_, _) => Container(
                         height: 0.6,

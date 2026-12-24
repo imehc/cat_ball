@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../logging/app_logger.dart';
+
 /// 大模型请求结构化错误分类
 enum LlmErrorKind {
   /// API Key 无效或权限不足（HTTP 401 / 403）
@@ -76,11 +78,19 @@ class LlmException implements Exception {
       );
     }
 
+    final rawUri = error.requestOptions.uri;
+    final reqUri = rawUri.hasQuery ? rawUri.replace(query: '') : rawUri;
+    final diagSummary =
+        '[${error.type.name}] ${error.requestOptions.method} $reqUri'
+        '${error.response?.statusCode != null ? ' (HTTP ${error.response!.statusCode})' : ''}'
+        '${error.error != null ? ' · ${error.error}' : (error.message != null ? ' · ${error.message}' : '')}';
+    AppLogger.warning('[LLM HTTP] $diagSummary');
+
     if (error.type == DioExceptionType.connectionTimeout) {
       return LlmException(
         kind: LlmErrorKind.network,
         message: '连接服务端超时，请检查网络、服务地址与代理设置',
-        rawDetail: error.message,
+        rawDetail: diagSummary,
         cause: error,
       );
     }
@@ -89,7 +99,7 @@ class LlmException implements Exception {
       return LlmException(
         kind: LlmErrorKind.network,
         message: '请求发送超时（可能是附件较大或网络波动），请重试',
-        rawDetail: error.message,
+        rawDetail: diagSummary,
         cause: error,
       );
     }
@@ -98,12 +108,15 @@ class LlmException implements Exception {
       return LlmException(
         kind: LlmErrorKind.network,
         message: '等待模型流式响应超时，服务端长时间未返回新数据，请重试',
-        rawDetail: error.message,
+        rawDetail: diagSummary,
         cause: error,
       );
     }
 
-    if (error.type == DioExceptionType.connectionError) {
+    if (error.type == DioExceptionType.connectionError ||
+        (error.type == DioExceptionType.unknown &&
+            error.response == null &&
+            error.error != null)) {
       final detail = error.error?.toString() ?? error.message ?? '';
       final isStreamDrop =
           detail.contains('Connection closed') ||
@@ -114,7 +127,7 @@ class LlmException implements Exception {
         message: isStreamDrop
             ? '服务端提前断开了流式连接，请重试（若频繁出现可能是代理/网关超时限制）'
             : '网络连接失败，请检查网络、服务地址与代理设置',
-        rawDetail: detail.isEmpty ? error.message : detail,
+        rawDetail: diagSummary,
         cause: error,
       );
     }

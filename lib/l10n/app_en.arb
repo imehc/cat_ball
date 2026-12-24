@@ -86,6 +86,7 @@
   "copied": "Copied",
   "untitledChat": "New Chat",
   "inputPlaceholder": "Type a message... (/ skills, @ context)",
+  "inputPlaceholderMobile": "Type a message... (/ skills)",
   "assistantFallbackName": "Assistant",
   "addProvider": "Add Provider",
   "editProvider": "Edit Provider",

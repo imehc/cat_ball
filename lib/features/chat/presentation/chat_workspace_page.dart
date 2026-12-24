@@ -285,9 +285,13 @@ class _WorkspaceMainArea extends HookConsumerWidget {
     Future<void> handleExportMarkdown() async {
       final conv = activeConversation;
       if (conv == null) return;
+      final box = context.findRenderObject() as RenderBox?;
+      final origin = box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & Size(box.size.width, 64);
       final exported = await ref
           .read(conversationExportServiceProvider)
-          .exportMarkdownFile(conv);
+          .exportMarkdownFile(conv, sharePositionOrigin: origin);
       if (exported && context.mounted) {
         GomaoToast.show(
           context,
@@ -300,7 +304,20 @@ class _WorkspaceMainArea extends HookConsumerWidget {
     Future<void> handleRenameConversation(String nextTitle) async {
       final conv = activeConversation;
       final trimmed = nextTitle.trim();
-      if (conv == null || trimmed.isEmpty || trimmed == conv.title) return;
+      if (trimmed.isEmpty) return;
+      if (conv == null) {
+        if (trimmed == l10n.newChat) return;
+        final draft = ref.read(chatDraftProvider);
+        await ref
+            .read(conversationActionsProvider.notifier)
+            .createConversation(
+              title: trimmed,
+              modelConfigId: activeModel?.id,
+              assistantId: draft.assistantId,
+            );
+        return;
+      }
+      if (trimmed == conv.title) return;
       await ref
           .read(conversationActionsProvider.notifier)
           .rename(conv.id, trimmed);
@@ -452,33 +469,46 @@ class _WorkspaceMainArea extends HookConsumerWidget {
               leading: CupertinoButton(
                 padding: EdgeInsets.zero,
                 minimumSize: const Size(44, 44),
-                onPressed: onToggleSidebar,
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  onToggleSidebar();
+                },
                 child: Icon(
                   CupertinoIcons.sidebar_left,
                   size: 21,
                   color: tokens.textPrimary,
                 ),
               ),
-              middle: showChatList && activeConversation != null
-                  ? _EditableConversationTitle(
-                      key: ValueKey('m_title_${activeConversation!.id}'),
-                      title: activeConversation!.title,
-                      onSubmitted: handleRenameConversation,
-                    )
-                  : _ModelSelectorButton(
-                      label: activeModel?.displayName ?? l10n.noModelSelected,
-                      hasModel: activeModel != null,
-                      onTap: () => onPickModel(),
+              middle: _EditableConversationTitle(
+                key: ValueKey('m_title_${activeConversation?.id ?? 'new'}'),
+                title: activeConversation?.title ?? l10n.newChat,
+                onSubmitted: handleRenameConversation,
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showChatList)
+                    CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(38, 44),
+                      onPressed: handleExportMarkdown,
+                      child: Icon(
+                        CupertinoIcons.share,
+                        size: 19,
+                        color: tokens.textPrimary,
+                      ),
                     ),
-              trailing: CupertinoButton(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(44, 44),
-                onPressed: onNewChat,
-                child: Icon(
-                  CupertinoIcons.square_pencil,
-                  size: 20,
-                  color: tokens.textPrimary,
-                ),
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(38, 44),
+                    onPressed: onNewChat,
+                    child: Icon(
+                      CupertinoIcons.square_pencil,
+                      size: 20,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ],
               ),
             ),
 
@@ -572,8 +602,12 @@ class _EditableConversationTitle extends HookWidget {
     }, [focusNode]);
 
     if (isEditing.value) {
+      final isCompact = context.isCompactLayout;
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 340, minWidth: 160),
+        constraints: BoxConstraints(
+          maxWidth: isCompact ? 200 : 340,
+          minWidth: isCompact ? 110 : 160,
+        ),
         child: CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.escape): cancelEdit,
@@ -665,69 +699,6 @@ class _EditableConversationTitle extends HookWidget {
   }
 }
 
-/// 顶栏简洁模型选择下拉按钮
-class _ModelSelectorButton extends HookWidget {
-  const _ModelSelectorButton({
-    required this.label,
-    required this.hasModel,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool hasModel;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final hovered = useState(false);
-    final tokens = context.tokens;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => hovered.value = true,
-      onExit: (_) => hovered.value = false,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          constraints: const BoxConstraints(maxWidth: 260),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: hovered.value
-                ? tokens.surfaceHover
-                : CupertinoColors.transparent,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: hasModel ? tokens.textPrimary : tokens.textSecondary,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Icon(
-                CupertinoIcons.chevron_down,
-                size: 12.5,
-                color: tokens.textTertiary,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _WorkspaceBreadcrumbChip extends HookWidget {
   const _WorkspaceBreadcrumbChip({
     required this.workspace,
@@ -806,6 +777,78 @@ class _CenteredNewChatBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final l10n = context.l10n;
+    final isMobileCompact = !PlatformUtils.isDesktop && context.isCompactLayout;
+
+    // 移动端紧凑屏：欢迎语居中、输入框始终固定锚定底部（紧贴软键盘上方），避免首条发送或弹键盘时输入框悬空跳动
+    if (isMobileCompact) {
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        hasModel ? l10n.welcomeTitle : l10n.welcomeNoModelTitle,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                      if (!hasModel) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          l10n.welcomeNoModelSubtitle,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: tokens.textSecondary,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        CupertinoButton(
+                          color: tokens.accent,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusMd,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
+                          onPressed: onOpenProviderSettings,
+                          child: Text(
+                            l10n.configureProviders,
+                            style: TextStyle(
+                              color: tokens.onAccent,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (hasModel) SafeArea(top: false, child: Center(child: composer)),
+          ],
+        ),
+      );
+    }
 
     return SafeArea(
       top: false,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
@@ -437,8 +438,11 @@ class BackupSyncService {
     );
   }
 
-  /// 导出本地 JSON 备份文件（桌面端弹出保存框，移动端系统分享）
-  Future<bool> exportBackupFile({bool includeApiKeys = false}) async {
+  /// 导出本地 JSON 备份文件（桌面端弹出保存框，移动端系统分享；用户取消/关闭分享面板时返回 `false`）
+  Future<bool> exportBackupFile({
+    bool includeApiKeys = false,
+    Rect? sharePositionOrigin,
+  }) async {
     final content = await buildBackupJson(includeApiKeys: includeApiKeys);
     final stamp = DateTime.now().toIso8601String().substring(0, 10);
     final fileName = 'gomao_backup_$stamp.json';
@@ -454,10 +458,14 @@ class BackupSyncService {
     final dir = await getApplicationDocumentsDirectory();
     final exportFile = File(p.join(dir.path, fileName));
     await exportFile.writeAsString(content);
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(exportFile.path)], text: 'Gomao Backup'),
+    final result = await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(exportFile.path)],
+        text: 'Gomao Backup',
+        sharePositionOrigin: sharePositionOrigin,
+      ),
     );
-    return true;
+    return result.status == ShareResultStatus.success;
   }
 
   /// 选择本地 JSON 备份文件并恢复

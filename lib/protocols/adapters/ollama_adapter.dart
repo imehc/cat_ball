@@ -236,7 +236,10 @@ class OllamaAdapter extends LlmProtocolAdapter {
     try {
       final response = await _dio.get<dynamic>(
         '${config.normalizedBaseUrl}/api/tags',
-        options: Options(headers: _buildHeaders(config)),
+        options: Options(
+          headers: _buildHeaders(config),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
         cancelToken: cancelToken,
       );
       final data = response.data;

@@ -204,15 +204,40 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  /// 紧凑/中屏布局：主区全宽 + 左滑抽屉与暗色遮罩
+  /// 紧凑/中屏布局：主区全宽 + 左滑抽屉与暗色遮罩（支持 Android 返回键优先收起抽屉）
   Widget _buildOverlayDrawerLayout(AppTokens tokens, double maxWidth) {
     final drawerWidth = (maxWidth * 0.82).clamp(260.0, 320.0);
 
-    return Container(
-      color: tokens.canvas,
-      child: Stack(
-        children: [
-          Positioned.fill(child: widget.body),
+    return PopScope(
+      canPop: !widget.drawerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && widget.drawerOpen) {
+          widget.onDrawerChanged(false);
+        }
+      },
+      child: Container(
+        color: tokens.canvas,
+        child: Stack(
+          children: [
+            Positioned.fill(child: widget.body),
+            // iOS / 窄屏桌面：关闭态左侧边缘 22px 隐形右滑热区，单手即可顺滑拉出侧边栏；
+            // Android 避开系统全面屏左边缘返回手势，不与之冲突
+            if (!widget.drawerOpen && !PlatformUtils.isAndroid)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 22,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) > 220) {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      widget.onDrawerChanged(true);
+                    }
+                  },
+                ),
+              ),
           // 遮罩层：展开时拦截点击关闭抽屉
           IgnorePointer(
             ignoring: !widget.drawerOpen,
@@ -258,6 +283,7 @@ class _AppShellState extends State<AppShell> {
           ),
         ],
       ),
+    ),
     );
   }
 }

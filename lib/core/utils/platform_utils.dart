@@ -122,6 +122,7 @@ class PlatformUtils {
         systemNavigationBarColor: CupertinoColors.transparent,
         systemNavigationBarDividerColor: CupertinoColors.transparent,
         systemNavigationBarIconBrightness: iconBrightness,
+        systemNavigationBarContrastEnforced: false,
       ),
     );
   }

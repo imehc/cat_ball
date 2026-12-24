@@ -112,6 +112,51 @@ Future<void> showConversationSettingsDialog({
     }
   }
 
+  // 移动端紧凑屏改用原生贴底半屏 Sheet（带顶部拖拽把手与底部安全区），单手拇指更易操作
+  if (context.isCompactLayout) {
+    return showCupertinoModalPopup<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (sheetCtx) {
+        final tokens = sheetCtx.tokens;
+        return Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            border: Border(
+              top: BorderSide(color: tokens.borderSubtle, width: 0.7),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 9, bottom: 2),
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: tokens.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                _ContextUsageCard(
+                  conversation: conversation,
+                  activeModel: activeModel,
+                  isPopover: true,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   return showCupertinoDialog<void>(
     context: context,
     barrierDismissible: true,

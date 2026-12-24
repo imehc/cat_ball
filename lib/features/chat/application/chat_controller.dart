@@ -773,7 +773,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         conversation.id,
       );
       isFirstRound = existingMsgs.isEmpty;
-      if (isFirstRound) {
+      if (isFirstRound &&
+          (conversation.title == '新对话' || conversation.title == 'New Chat')) {
         expectedAutoTitlePlaceholder = conversation.title;
       }
       // 确保会话记录当前使用的模型 ID
@@ -888,8 +889,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       parentMessageId: userMessageId,
     );
 
-    // 3. 首轮对话结束后异步生成精简 AI 标题（支持纯文件/图文消息，结合首轮问答摘要；失败时优雅降级为精简首句）
-    if (isFirstRound) {
+    // 3. 首轮对话结束后异步生成精简 AI 标题（仅当当前仍为默认占位标题时触发，保留用户提前自定义的标题）
+    if (isFirstRound && expectedAutoTitlePlaceholder != null) {
       final fallbackTitle = TextUtils.truncate(
         initialTitleSource.replaceAll(RegExp(r'\s+'), ' ').trim(),
         24,
@@ -903,8 +904,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             fallbackTitle: fallbackTitle,
           ),
         );
-      } else if (expectedAutoTitlePlaceholder != null &&
-          fallbackTitle.isNotEmpty) {
+      } else if (fallbackTitle.isNotEmpty) {
         // 若首轮请求失败/被取消，避免侧边栏长期停留在“新对话”，平滑回退为精简首句
         final latest = await db.conversationDao.getConversationById(
           conversation.id,

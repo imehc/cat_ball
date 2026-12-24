@@ -1,9 +1,13 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/app_tokens.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/logging/app_logger.dart';
 import '../../../core/network/llm_exception.dart';
 import '../../../core/utils/platform_utils.dart';
 import '../../../protocols/llm_protocol.dart';
@@ -168,6 +172,7 @@ class _ProviderCard extends HookConsumerWidget {
     final expanded = useState(false);
     final testing = useState(false);
     final syncing = useState(false);
+    final lastErrorDetail = useState<String?>(null);
     final searchQuery = useState('');
     final modelsAsync = ref.watch(modelsByProviderProvider(provider.id));
     final service = ref.read(providerServiceProvider);
@@ -178,6 +183,8 @@ class _ProviderCard extends HookConsumerWidget {
 
     Future<void> handleTest() async {
       testing.value = true;
+      lastErrorDetail.value = null;
+      final sw = Stopwatch()..start();
       try {
         final ms = await service.testConnection(provider);
         if (context.mounted) {
@@ -188,6 +195,11 @@ class _ProviderCard extends HookConsumerWidget {
           );
         }
       } on LlmException catch (e) {
+        sw.stop();
+        final detail = AppLogger.redact(
+          '${e.message} (${sw.elapsedMilliseconds}ms)\n${e.rawDetail ?? ''}',
+        ).trim();
+        lastErrorDetail.value = detail;
         if (context.mounted) {
           GomaoToast.show(
             context,
@@ -197,6 +209,10 @@ class _ProviderCard extends HookConsumerWidget {
           );
         }
       } catch (e) {
+        sw.stop();
+        lastErrorDetail.value = AppLogger.redact(
+          '$e (${sw.elapsedMilliseconds}ms)',
+        );
         if (context.mounted) {
           GomaoToast.show(context, '$e', isError: true);
         }
@@ -207,6 +223,8 @@ class _ProviderCard extends HookConsumerWidget {
 
     Future<void> handleFetchModels() async {
       syncing.value = true;
+      lastErrorDetail.value = null;
+      final sw = Stopwatch()..start();
       try {
         final result = await service.syncRemoteModels(provider);
         expanded.value = true;
@@ -218,6 +236,11 @@ class _ProviderCard extends HookConsumerWidget {
           );
         }
       } on LlmException catch (e) {
+        sw.stop();
+        final detail = AppLogger.redact(
+          '${e.message} (${sw.elapsedMilliseconds}ms)\n${e.rawDetail ?? ''}',
+        ).trim();
+        lastErrorDetail.value = detail;
         if (context.mounted) {
           GomaoToast.show(
             context,
@@ -227,6 +250,10 @@ class _ProviderCard extends HookConsumerWidget {
           );
         }
       } catch (e) {
+        sw.stop();
+        lastErrorDetail.value = AppLogger.redact(
+          '$e (${sw.elapsedMilliseconds}ms)',
+        );
         if (context.mounted) {
           GomaoToast.show(context, '$e', isError: true);
         }
@@ -392,6 +419,61 @@ class _ProviderCard extends HookConsumerWidget {
               ),
             ],
           ),
+          if (kDebugMode && lastErrorDetail.value != null) ...[
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: lastErrorDetail.value!),
+                );
+                if (context.mounted) {
+                  GomaoToast.show(
+                    context,
+                    l10n.copied,
+                    icon: CupertinoIcons.checkmark_alt,
+                  );
+                }
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSoft,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(
+                    color: tokens.danger.withValues(alpha: 0.35),
+                    width: 0.7,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        lastErrorDetail.value!,
+                        style: TextStyle(
+                          color: tokens.danger,
+                          fontSize: 11.5,
+                          fontFamily: AppTheme.monoFontFamily,
+                          fontFamilyFallback: AppTheme.monoFontFamilyFallback,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      CupertinoIcons.doc_on_doc,
+                      size: 13.5,
+                      color: tokens.danger,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (expanded.value) ...[
             Container(
               height: 0.6,
@@ -718,7 +800,7 @@ class _ProviderEditorDialog extends HookConsumerWidget {
       text: existingProvider?.name ?? '',
     );
     final baseUrlController = useTextEditingController(
-      text: existingProvider?.baseUrl ?? initialProtocol.defaultBaseUrl,
+      text: existingProvider?.baseUrl ?? '',
     );
     final apiKeyController = useTextEditingController(
       text: existingApiKey ?? '',
@@ -736,12 +818,7 @@ class _ProviderEditorDialog extends HookConsumerWidget {
     final saving = useState(false);
 
     void selectProtocol(LlmProtocolType type) {
-      final prevDefault = protocol.value.defaultBaseUrl;
       protocol.value = type;
-      if (baseUrlController.text.trim().isEmpty ||
-          baseUrlController.text.trim() == prevDefault) {
-        baseUrlController.text = type.defaultBaseUrl;
-      }
     }
 
     Future<void> handlePickProtocol() async {
@@ -884,8 +961,8 @@ class _ProviderEditorDialog extends HookConsumerWidget {
             _FormFieldLabel(label: l10n.baseUrlLabel),
             CupertinoTextField(
               controller: baseUrlController,
-              placeholder: l10n.baseUrlHint,
               keyboardType: TextInputType.url,
+              clearButtonMode: OverlayVisibilityMode.editing,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             ),
             const SizedBox(height: 12),

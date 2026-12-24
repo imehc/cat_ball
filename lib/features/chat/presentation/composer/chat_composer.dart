@@ -432,6 +432,17 @@ class ChatComposer extends HookConsumerWidget {
     }
 
     Future<void> handleOpenMcpMenu() async {
+      if (!PlatformUtils.isDesktop && context.isCompactLayout) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        await showCupertinoModalPopup<void>(
+          context: context,
+          barrierDismissible: true,
+          builder: (_) => _MobileMcpBottomSheet(
+            onToggle: handleToggleMcpServer,
+          ),
+        );
+        return;
+      }
       final picked = await showDesktopPopupMenu<String>(
         context: context,
         anchorKey: mcpButtonKey,
@@ -462,10 +473,58 @@ class ChatComposer extends HookConsumerWidget {
       }
     }
 
-    /// 左侧 `+` 多级级联下拉菜单（附件 / 工作模式 > / 技能 > / MCP 连接器 >）
+    /// 左侧 `+` 多级级联下拉菜单（桌面端多级悬浮菜单；移动端弹出原生贴底工具面板：相册/拍照/文件 + 工作模式 + 技能 + 权限模式）
     Future<void> handleOpenPlusMenu() async {
       if (!PlatformUtils.isDesktop && context.isCompactLayout) {
-        await handlePickFilesDirect();
+        FocusManager.instance.primaryFocus?.unfocus();
+        final picker = ref.read(attachmentPickerServiceProvider);
+        final enabledSkills = allSkills.where((s) => s.enabled).toList();
+        await showCupertinoModalPopup<void>(
+          context: context,
+          barrierDismissible: true,
+          builder: (sheetCtx) => _MobileComposerToolsSheet(
+            responseMode: currentParams.responseMode,
+            permissionMode: currentParams.permissionMode,
+            enabledSkills: enabledSkills,
+            activeSkillIds: currentParams.activeSkillIds,
+            onPickGallery: () async {
+              Navigator.of(sheetCtx).pop();
+              applyPickResult(await picker.pickImagesFromGallery());
+            },
+            onTakePhoto: () async {
+              Navigator.of(sheetCtx).pop();
+              applyPickResult(await picker.takePhoto());
+            },
+            onPickFiles: () async {
+              Navigator.of(sheetCtx).pop();
+              applyPickResult(await picker.pickFiles());
+            },
+            onSelectResponseMode: (mode) {
+              saveParams(currentParams.copyWith(responseMode: mode));
+              Navigator.of(sheetCtx).pop();
+            },
+            onToggleSkill: (skillId) {
+              final next = List<String>.from(currentParams.activeSkillIds);
+              if (next.contains(skillId)) {
+                next.remove(skillId);
+              } else {
+                next.add(skillId);
+              }
+              saveParams(currentParams.copyWith(activeSkillIds: next));
+              Navigator.of(sheetCtx).pop();
+            },
+            onSelectPermissionMode: (mode) {
+              saveParams(currentParams.copyWith(permissionMode: mode));
+              Navigator.of(sheetCtx).pop();
+            },
+            onManageSkills: onOpenMcpSettings == null
+                ? null
+                : () {
+                    Navigator.of(sheetCtx).pop();
+                    onOpenMcpSettings?.call();
+                  },
+          ),
+        );
         return;
       }
       final enabledSkills = allSkills.where((s) => s.enabled).toList();
@@ -1586,9 +1645,22 @@ class ChatComposer extends HookConsumerWidget {
               : l10n.workspaceFolderHint)
         : l10n.workspacesTitle;
 
+    final isCompact = context.isCompactLayout;
+    final isMobileCompact = !PlatformUtils.isDesktop && isCompact;
+    final placeChipsAboveInput = isCompact
+        ? inlineChips.isNotEmpty
+        : inlineChips.length > 2;
+    final primaryBtnSize = isMobileCompact ? 34.0 : 30.0;
+    final sendBtnSize = isMobileCompact ? 34.0 : 32.0;
+
     final composerInnerCard = AnimatedContainer(
       duration: const Duration(milliseconds: 140),
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+      padding: EdgeInsets.fromLTRB(
+        isMobileCompact ? 10 : 12,
+        10,
+        isMobileCompact ? 8 : 10,
+        8,
+      ),
       decoration: BoxDecoration(
         color: isDraggingOverComposer.value
             ? Color.alphaBlend(tokens.accentSoft, tokens.surface)
@@ -1618,15 +1690,15 @@ class ChatComposer extends HookConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 文本输入区（上下文文件、技能与模式标签与输入光标保持同一行，不强行换行；标签超过 2 个时自动折行防拥挤）
-              if (inlineChips.length > 2) ...[
+              // 文本输入区（桌面端 <= 2 个标签保持与输入光标同行；移动端只要有标签就独立置于上方保证输入区满宽）
+              if (placeChipsAboveInput) ...[
                 Wrap(spacing: 6, runSpacing: 6, children: inlineChips),
                 const SizedBox(height: 6),
               ],
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  if (inlineChips.isNotEmpty && inlineChips.length <= 2) ...[
+                  if (!placeChipsAboveInput && inlineChips.isNotEmpty) ...[
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -1647,9 +1719,11 @@ class ChatComposer extends HookConsumerWidget {
                           ? l10n.voiceTranscribing
                           : isRecording.value
                           ? l10n.voiceRecording
+                          : PlatformUtils.isMobile
+                          ? l10n.inputPlaceholderMobile
                           : l10n.inputPlaceholder,
                       minLines: 1,
-                      maxLines: 6,
+                      maxLines: isMobileCompact ? 5 : 6,
                       textInputAction: TextInputAction.newline,
                       decoration: null,
                       padding: const EdgeInsets.symmetric(
@@ -1679,8 +1753,8 @@ class ChatComposer extends HookConsumerWidget {
                     icon: isPlusMenuOpen.value
                         ? CupertinoIcons.xmark
                         : CupertinoIcons.plus,
-                    size: 30,
-                    iconSize: 16.5,
+                    size: primaryBtnSize,
+                    iconSize: isMobileCompact ? 18 : 16.5,
                     semanticLabel:
                         '${l10n.attachFile} / ${l10n.modeMenuLabel} / ${l10n.skillsMenuLabel}',
                     onTap: handleOpenPlusMenu,
@@ -1753,23 +1827,41 @@ class ChatComposer extends HookConsumerWidget {
                     ),
                   ),
 
-                  // 右侧模型选择下拉按钮（桌面端直接弹出贴合锚点的下拉框，展示对应厂商 SVG 图标）
+                  // 右侧模型选择下拉按钮（紧凑屏使用 Flexible 防 360px 窄屏溢出；桌面宽屏保持 168px 固定上限）
                   if (onPickModel != null) ...[
                     const SizedBox(width: 2),
-                    _CompactDropdownButton(
-                      key: modelButtonKey,
-                      icon: CupertinoIcons.sparkles,
-                      iconWidget: activeModel != null
-                          ? ModelBrandIcon(
-                              modelId: activeModel!.modelId,
-                              size: 14,
-                            )
-                          : null,
-                      label: activeModel?.displayName ?? l10n.noModelSelected,
-                      maxWidth: 168,
-                      tooltip: l10n.selectModel,
-                      onTap: () => onPickModel!(modelButtonKey),
-                    ),
+                    if (isCompact)
+                      Flexible(
+                        child: _CompactDropdownButton(
+                          key: modelButtonKey,
+                          icon: CupertinoIcons.sparkles,
+                          iconWidget: activeModel != null
+                              ? ModelBrandIcon(
+                                  modelId: activeModel!.modelId,
+                                  size: 14,
+                                )
+                              : null,
+                          label: activeModel?.displayName ?? l10n.noModelSelected,
+                          maxWidth: 120,
+                          tooltip: l10n.selectModel,
+                          onTap: () => onPickModel!(modelButtonKey),
+                        ),
+                      )
+                    else
+                      _CompactDropdownButton(
+                        key: modelButtonKey,
+                        icon: CupertinoIcons.sparkles,
+                        iconWidget: activeModel != null
+                            ? ModelBrandIcon(
+                                modelId: activeModel!.modelId,
+                                size: 14,
+                              )
+                            : null,
+                        label: activeModel?.displayName ?? l10n.noModelSelected,
+                        maxWidth: 168,
+                        tooltip: l10n.selectModel,
+                        onTap: () => onPickModel!(modelButtonKey),
+                      ),
                   ],
 
                   const SizedBox(width: 2),
@@ -1786,8 +1878,8 @@ class ChatComposer extends HookConsumerWidget {
                   else
                     DesktopIconButton(
                       icon: CupertinoIcons.mic,
-                      size: 30,
-                      iconSize: 16.5,
+                      size: primaryBtnSize,
+                      iconSize: isMobileCompact ? 17.5 : 16.5,
                       semanticLabel: l10n.voiceRecordStart,
                       onTap: handleVoiceToggle,
                     ),
@@ -1801,7 +1893,7 @@ class ChatComposer extends HookConsumerWidget {
                         cursor: SystemMouseCursors.click,
                         child: CupertinoButton(
                           padding: const EdgeInsets.all(7),
-                          minimumSize: const Size(32, 32),
+                          minimumSize: Size(sendBtnSize, sendBtnSize),
                           color: tokens.danger,
                           borderRadius: BorderRadius.circular(
                             AppTokens.radiusPill,
@@ -1822,7 +1914,7 @@ class ChatComposer extends HookConsumerWidget {
                         cursor: SystemMouseCursors.click,
                         child: CupertinoButton(
                           padding: const EdgeInsets.all(7),
-                          minimumSize: const Size(32, 32),
+                          minimumSize: Size(sendBtnSize, sendBtnSize),
                           color: tokens.accent,
                           borderRadius: BorderRadius.circular(
                             AppTokens.radiusPill,
@@ -1845,7 +1937,7 @@ class ChatComposer extends HookConsumerWidget {
                             : SystemMouseCursors.basic,
                         child: CupertinoButton(
                           padding: const EdgeInsets.all(7),
-                          minimumSize: const Size(32, 32),
+                          minimumSize: Size(sendBtnSize, sendBtnSize),
                           color: canSend
                               ? tokens.accent
                               : tokens.surfaceSecondary,
@@ -1905,33 +1997,35 @@ class ChatComposer extends HookConsumerWidget {
       ),
     );
 
-    // 贴合输入卡片底部的状态托盘：左 关联文件夹（多文件夹管理） / Git 分支 / 权限模式
-    final composerCard = Container(
-      decoration: BoxDecoration(
-        color: tokens.surfaceSecondary.withValues(
-          alpha: context.isDark ? 0.72 : 0.85,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: tokens.borderSubtle, width: 0.8),
-        boxShadow: [
-          BoxShadow(
-            color: CupertinoColors.black.withValues(
-              alpha: context.isDark ? 0.24 : 0.05,
+    // 贴合输入卡片底部的状态托盘：桌面端展示关联文件夹 / Git 分支 / 权限模式；移动端权限模式已收纳进 `+` 底部面板，保持输入卡片轻盈紧凑
+    final Widget composerCard = isMobileCompact
+        ? composerInnerCard
+        : Container(
+            decoration: BoxDecoration(
+              color: tokens.surfaceSecondary.withValues(
+                alpha: context.isDark ? 0.72 : 0.85,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: tokens.borderSubtle, width: 0.8),
+              boxShadow: [
+                BoxShadow(
+                  color: CupertinoColors.black.withValues(
+                    alpha: context.isDark ? 0.24 : 0.05,
+                  ),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          composerInnerCard,
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (PlatformUtils.isDesktop) ...[
+                composerInnerCard,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+                  child: Row(
+                    children: [
+                      if (PlatformUtils.isDesktop) ...[
                   _CompactDropdownButton(
                     key: folderButtonKey,
                     icon: (activeWorkspace?.hasDirectory ?? false)
@@ -3409,10 +3503,18 @@ class _QuickCommandOverlaySurfaceState
     final tokens = context.tokens;
     final l10n = context.l10n;
     final vs = widget.viewState;
+    final media = MediaQuery.of(context);
+    final overlayWidth = math.min(
+      420.0,
+      (media.size.width - 24.0).clamp(240.0, 420.0),
+    );
+    final availableHeight =
+        media.size.height - media.viewInsets.bottom - media.padding.top - 180.0;
+    final overlayMaxHeight = availableHeight.clamp(160.0, 340.0);
 
     return Container(
-      width: 420,
-      constraints: const BoxConstraints(maxHeight: 340),
+      width: overlayWidth,
+      constraints: BoxConstraints(maxHeight: overlayMaxHeight),
       decoration: BoxDecoration(
         color: tokens.surface,
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -3694,6 +3796,423 @@ class _QuickCommandOverlaySurfaceState
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// 移动端底部「+」工具与模式面板（相册 / 拍照 / 文件 + 工作模式 + 技能 + 工具权限模式，适配单手拇指操作）
+class _MobileComposerToolsSheet extends StatelessWidget {
+  const _MobileComposerToolsSheet({
+    required this.responseMode,
+    required this.permissionMode,
+    required this.enabledSkills,
+    required this.activeSkillIds,
+    required this.onPickGallery,
+    required this.onTakePhoto,
+    required this.onPickFiles,
+    required this.onSelectResponseMode,
+    required this.onToggleSkill,
+    required this.onSelectPermissionMode,
+    this.onManageSkills,
+  });
+
+  final ChatResponseMode responseMode;
+  final AgentPermissionMode permissionMode;
+  final List<SkillConfig> enabledSkills;
+  final List<String> activeSkillIds;
+  final VoidCallback onPickGallery;
+  final VoidCallback onTakePhoto;
+  final VoidCallback onPickFiles;
+  final ValueChanged<ChatResponseMode> onSelectResponseMode;
+  final ValueChanged<String> onToggleSkill;
+  final ValueChanged<AgentPermissionMode> onSelectPermissionMode;
+  final VoidCallback? onManageSkills;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+
+    Widget buildAttachTile({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+            decoration: BoxDecoration(
+              color: tokens.surfaceSecondary,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tokens.borderSubtle, width: 0.7),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 22, color: tokens.accent),
+                const SizedBox(height: 6),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget buildPill({
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      IconData? icon,
+    }) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? tokens.accentSoft : tokens.surfaceSecondary,
+            borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+            border: Border.all(
+              color: selected
+                  ? tokens.accent.withValues(alpha: 0.5)
+                  : tokens.borderSubtle,
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 13.5,
+                  color: selected ? tokens.accent : tokens.textSecondary,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? tokens.accent : tokens.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border(top: BorderSide(color: tokens.borderSubtle, width: 0.7)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: tokens.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  buildAttachTile(
+                    icon: CupertinoIcons.photo,
+                    label: l10n.pickImageGallery,
+                    onTap: onPickGallery,
+                  ),
+                  const SizedBox(width: 10),
+                  buildAttachTile(
+                    icon: CupertinoIcons.camera,
+                    label: l10n.takePhoto,
+                    onTap: onTakePhoto,
+                  ),
+                  const SizedBox(width: 10),
+                  buildAttachTile(
+                    icon: CupertinoIcons.doc_text,
+                    label: l10n.chooseFiles,
+                    onTap: onPickFiles,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                l10n.modeMenuLabel,
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  buildPill(
+                    icon: CupertinoIcons.chat_bubble_2,
+                    label: l10n.modeNormalTitle,
+                    selected: responseMode == ChatResponseMode.normal,
+                    onTap: () => onSelectResponseMode(ChatResponseMode.normal),
+                  ),
+                  buildPill(
+                    icon: CupertinoIcons.bolt,
+                    label: l10n.modeAnswerOnlyTitle,
+                    selected: responseMode == ChatResponseMode.answerOnly,
+                    onTap: () =>
+                        onSelectResponseMode(ChatResponseMode.answerOnly),
+                  ),
+                  buildPill(
+                    icon: CupertinoIcons.list_bullet_below_rectangle,
+                    label: l10n.modePlanTitle,
+                    selected: responseMode == ChatResponseMode.plan,
+                    onTap: () => onSelectResponseMode(ChatResponseMode.plan),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Text(
+                    l10n.skillsMenuLabel,
+                    style: TextStyle(
+                      color: tokens.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (onManageSkills != null)
+                    GestureDetector(
+                      onTap: onManageSkills,
+                      child: Text(
+                        l10n.manageSkills,
+                        style: TextStyle(
+                          color: tokens.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (enabledSkills.isEmpty)
+                Text(
+                  l10n.noEnabledSkills,
+                  style: TextStyle(
+                    color: tokens.textTertiary,
+                    fontSize: 12.5,
+                    decoration: TextDecoration.none,
+                  ),
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final skill in enabledSkills)
+                      buildPill(
+                        icon: CupertinoIcons.sparkles,
+                        label: '/${skill.name}',
+                        selected: activeSkillIds.contains(skill.id),
+                        onTap: () => onToggleSkill(skill.id),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 16),
+              Text(
+                l10n.permissionModeLabel,
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  buildPill(
+                    icon: CupertinoIcons.checkmark_shield,
+                    label: l10n.permissionAskTitle,
+                    selected: permissionMode == AgentPermissionMode.askApproval,
+                    onTap: () => onSelectPermissionMode(
+                      AgentPermissionMode.askApproval,
+                    ),
+                  ),
+                  buildPill(
+                    icon: CupertinoIcons.wand_stars,
+                    label: l10n.permissionSmartTitle,
+                    selected: permissionMode == AgentPermissionMode.autoSafe,
+                    onTap: () =>
+                        onSelectPermissionMode(AgentPermissionMode.autoSafe),
+                  ),
+                  buildPill(
+                    icon: CupertinoIcons.exclamationmark_shield,
+                    label: l10n.permissionFullTitle,
+                    selected: permissionMode == AgentPermissionMode.fullAccess,
+                    onTap: () =>
+                        onSelectPermissionMode(AgentPermissionMode.fullAccess),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 移动端底部 MCP 连接器开关面板（支持连续切换多个 MCP 状态）
+class _MobileMcpBottomSheet extends ConsumerWidget {
+  const _MobileMcpBottomSheet({required this.onToggle});
+
+  final Future<void> Function(String id) onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+    final servers = ref.watch(mcpServersProvider);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border(top: BorderSide(color: tokens.borderSubtle, width: 0.7)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: tokens.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l10n.connectorsMenuLabel,
+                style: TextStyle(
+                  color: tokens.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (servers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    l10n.noMcpServers,
+                    style: TextStyle(
+                      color: tokens.textTertiary,
+                      fontSize: 13,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: EdgeInsets.zero,
+                    itemCount: servers.length,
+                    separatorBuilder: (_, _) => Container(
+                      height: 0.6,
+                      color: tokens.borderSubtle,
+                    ),
+                    itemBuilder: (_, index) {
+                      final s = servers[index];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          children: [
+                            McpConnectorIcon(
+                              size: 16,
+                              color: s.enabled
+                                  ? tokens.accent
+                                  : tokens.textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                s.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  decoration: TextDecoration.none,
+                                ),
+                              ),
+                            ),
+                            CupertinoSwitch(
+                              value: s.enabled,
+                              activeTrackColor: tokens.accent,
+                              onChanged: (_) => onToggle(s.id),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

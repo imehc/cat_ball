@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -330,10 +331,11 @@ class ConversationExportService {
     return buf.toString();
   }
 
-  /// 导出会话为 Markdown 文件（桌面端弹出另存为对话框，移动端调起系统分享）
+  /// 导出会话为 Markdown 文件（桌面端弹出另存为对话框，移动端调起系统分享；用户取消/关闭分享面板时返回 `false`）
   Future<bool> exportMarkdownFile(
     ConversationEntity conversation, {
     bool includeThinking = true,
+    Rect? sharePositionOrigin,
   }) async {
     final markdown = await buildMarkdown(
       conversation,
@@ -354,10 +356,14 @@ class ConversationExportService {
     await exportDir.create(recursive: true);
     final file = File(p.join(exportDir.path, safeFileName));
     await file.writeAsString(markdown);
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path)], text: conversation.title),
+    final result = await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: conversation.title,
+        sharePositionOrigin: sharePositionOrigin,
+      ),
     );
-    return true;
+    return result.status == ShareResultStatus.success;
   }
 
   String _sanitizeFileName(String raw) {
