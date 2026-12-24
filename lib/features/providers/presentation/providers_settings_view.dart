@@ -249,27 +249,16 @@ class _ProviderCard extends HookConsumerWidget {
     }
 
     Future<void> handleDelete() async {
-      await showCupertinoDialog<void>(
+      final confirmed = await showAdaptiveConfirmDialog(
         context: context,
-        builder: (dialogContext) => CupertinoAlertDialog(
-          title: Text(l10n.deleteProviderTitle),
-          content: Text(l10n.deleteProviderMessage),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(l10n.cancel),
-            ),
-            CupertinoDialogAction(
-              isDestructiveAction: true,
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-                service.deleteProvider(provider);
-              },
-              child: Text(l10n.delete),
-            ),
-          ],
-        ),
+        title: l10n.deleteProviderTitle,
+        message: l10n.deleteProviderMessage,
+        confirmLabel: l10n.delete,
+        isDestructive: true,
       );
+      if (confirmed) {
+        await service.deleteProvider(provider);
+      }
     }
 
     final filteredModels = searchQuery.value.trim().isEmpty

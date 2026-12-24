@@ -330,6 +330,52 @@ void main() {
       );
       expect(events.whereType<UsageEvent>().single.completionTokens, 55);
     });
+
+    test('并行工具返回与后续 user 提示合并为单条 user 消息，保持角色严格交替', () {
+      final adapter = AnthropicAdapter();
+      const req = LlmChatRequest(
+        modelId: 'claude-sonnet-5-5',
+        messages: [
+          LlmMessageInput(role: 'user', text: '查看文件'),
+          LlmMessageInput(
+            role: 'assistant',
+            text: '',
+            toolCalls: [
+              LlmToolCallInput(id: 't1', name: 'search', argumentsJson: '{}'),
+              LlmToolCallInput(id: 't2', name: 'list', argumentsJson: '{}'),
+            ],
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: 'res1',
+            toolCallId: 't1',
+            toolName: 'search',
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: 'res2',
+            toolCallId: 't2',
+            toolName: 'list',
+          ),
+          LlmMessageInput(role: 'user', text: '请直接总结'),
+        ],
+      );
+      final body = adapter.buildRequestBody(req);
+      final msgs = (body['messages'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(msgs.map((m) => m['role']).toList(), [
+        'user',
+        'assistant',
+        'user',
+      ]);
+      final mergedBlocks = (msgs[2]['content'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(mergedBlocks.map((b) => b['type']).toList(), [
+        'tool_result',
+        'tool_result',
+        'text',
+      ]);
+    });
   });
 
   group('GeminiAdapter', () {
@@ -386,6 +432,58 @@ void main() {
       final models = await adapter.listModels(config: config);
       expect(models.map((m) => m.modelId).toList(), ['gemini-2.5-pro']);
     });
+
+    test('合并并行 functionResponse 到同一 user turn，并将 toolChoice=none 映射为 toolConfig.NONE', () {
+      final adapter = GeminiAdapter();
+      const req = LlmChatRequest(
+        modelId: 'gemini-2.5-pro',
+        messages: [
+          LlmMessageInput(role: 'user', text: '读取文档'),
+          LlmMessageInput(
+            role: 'assistant',
+            text: '',
+            toolCalls: [
+              LlmToolCallInput(id: 'g1', name: 'search', argumentsJson: '{}'),
+              LlmToolCallInput(id: 'g2', name: 'read', argumentsJson: '{}'),
+            ],
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: 'hit',
+            toolCallId: 'g1',
+            toolName: 'search',
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: 'doc',
+            toolCallId: 'g2',
+            toolName: 'read',
+          ),
+          LlmMessageInput(role: 'user', text: '请直接输出结论'),
+        ],
+        tools: [
+          LlmToolDefinition(
+            name: 'search',
+            description: 'search',
+            parametersSchema: {'type': 'object'},
+          ),
+        ],
+        toolChoice: 'none',
+      );
+      final body = adapter.buildRequestBody(req);
+      final contents = (body['contents'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(contents.map((c) => c['role']).toList(), [
+        'user',
+        'model',
+        'user',
+      ]);
+      expect((contents[2]['parts'] as List<dynamic>).length, 3);
+      expect(
+        (body['toolConfig'] as Map<String, dynamic>)['functionCallingConfig'],
+        {'mode': 'NONE'},
+      );
+    });
   });
 
   group('OllamaAdapter', () {
@@ -433,6 +531,47 @@ void main() {
         'deepseek-r1:14b',
         'qwen3:8b',
       ]);
+    });
+
+    test('回传 assistant tool_calls 与 tool_name，且 toolChoice=none 时省略 tools', () {
+      final adapter = OllamaAdapter();
+      const req = LlmChatRequest(
+        modelId: 'qwen3:8b',
+        messages: [
+          LlmMessageInput(role: 'user', text: '查文件'),
+          LlmMessageInput(
+            role: 'assistant',
+            text: '',
+            toolCalls: [
+              LlmToolCallInput(
+                id: 'o1',
+                name: 'workspace_read_file',
+                argumentsJson: '{"relative_path":"README.md"}',
+              ),
+            ],
+          ),
+          LlmMessageInput(
+            role: 'tool',
+            text: 'file content',
+            toolCallId: 'o1',
+            toolName: 'workspace_read_file',
+          ),
+        ],
+        tools: [
+          LlmToolDefinition(
+            name: 'workspace_read_file',
+            description: 'read',
+            parametersSchema: {'type': 'object'},
+          ),
+        ],
+        toolChoice: 'none',
+      );
+      final body = adapter.buildRequestBody(req);
+      final msgs = (body['messages'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(msgs[1]['tool_calls'], isA<List<dynamic>>());
+      expect(msgs[2]['tool_name'], 'workspace_read_file');
+      expect(body.containsKey('tools'), isFalse);
     });
   });
 }

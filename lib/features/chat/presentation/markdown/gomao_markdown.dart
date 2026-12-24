@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../shared/extensions/context_extensions.dart';
+import '../../../../shared/widgets/file_diff_preview.dart';
 import '../../../../shared/widgets/gomao_toast.dart';
 import 'latex_syntax.dart';
 
@@ -218,6 +219,10 @@ class _GomaoCodeBlockWrapperState extends State<_GomaoCodeBlockWrapper> {
     final langLabel = widget.language.trim().isEmpty
         ? 'code'
         : widget.language.trim().toLowerCase();
+    final isDiffBlock = langLabel == 'diff' || langLabel == 'patch';
+    final parsedDiff = isDiffBlock
+        ? LineDiffEngine.parseUnifiedDiffText(widget.code)
+        : null;
 
     return Container(
       width: double.infinity,
@@ -250,6 +255,13 @@ class _GomaoCodeBlockWrapperState extends State<_GomaoCodeBlockWrapper> {
                     fontFamily: 'monospace',
                   ),
                 ),
+                if (parsedDiff != null && parsedDiff.hasChanges) ...[
+                  const SizedBox(width: 8),
+                  DiffStatsBadge(
+                    added: parsedDiff.addedCount,
+                    removed: parsedDiff.removedCount,
+                  ),
+                ],
                 const Spacer(),
                 CupertinoButton(
                   padding: const EdgeInsets.symmetric(
@@ -285,7 +297,13 @@ class _GomaoCodeBlockWrapperState extends State<_GomaoCodeBlockWrapper> {
               ],
             ),
           ),
-          widget.child,
+          if (parsedDiff != null)
+            UnifiedDiffCodeView(
+              diffData: parsedDiff,
+              forceSyntaxHighlight: true,
+            )
+          else
+            widget.child,
         ],
       ),
     );

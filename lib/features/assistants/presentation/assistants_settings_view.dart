@@ -141,29 +141,18 @@ class AssistantsSettingsView extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     AssistantEntity assistant,
-  ) {
+  ) async {
     final l10n = context.l10n;
-    return showCupertinoDialog<void>(
+    final confirmed = await showAdaptiveConfirmDialog(
       context: context,
-      builder: (dialogCtx) => CupertinoAlertDialog(
-        title: Text(l10n.deleteAssistantTitle),
-        content: Text(l10n.deleteAssistantMessage),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: Text(l10n.cancel),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () {
-              Navigator.of(dialogCtx).pop();
-              ref.read(assistantServiceProvider).deleteAssistant(assistant.id);
-            },
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      title: l10n.deleteAssistantTitle,
+      message: l10n.deleteAssistantMessage,
+      confirmLabel: l10n.delete,
+      isDestructive: true,
     );
+    if (confirmed) {
+      await ref.read(assistantServiceProvider).deleteAssistant(assistant.id);
+    }
   }
 }
 

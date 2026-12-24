@@ -57,6 +57,16 @@ class GeminiAdapter extends LlmProtocolAdapter {
   Map<String, dynamic> buildRequestBody(LlmChatRequest request) {
     final contents = <Map<String, dynamic>>[];
 
+    void appendTurn(String geminiRole, List<Map<String, dynamic>> parts) {
+      if (parts.isEmpty) return;
+      // Gemini 要求同角色连续片段（如并行工具调用的多个 functionResponse 或紧随其后的 user 指令）合并到同一 turn 中
+      if (contents.isNotEmpty && contents.last['role'] == geminiRole) {
+        (contents.last['parts'] as List<Map<String, dynamic>>).addAll(parts);
+      } else {
+        contents.add({'role': geminiRole, 'parts': parts});
+      }
+    }
+
     for (final msg in request.messages) {
       if (msg.role == 'system') continue;
       final geminiRole = msg.role == 'assistant' ? 'model' : 'user';
@@ -69,7 +79,7 @@ class GeminiAdapter extends LlmProtocolAdapter {
             'response': {'content': msg.text},
           },
         });
-        contents.add({'role': 'user', 'parts': parts});
+        appendTurn('user', parts);
         continue;
       }
 
@@ -108,9 +118,7 @@ class GeminiAdapter extends LlmProtocolAdapter {
         }
       }
 
-      if (parts.isNotEmpty) {
-        contents.add({'role': geminiRole, 'parts': parts});
-      }
+      appendTurn(geminiRole, parts);
     }
 
     final budget = _thinkingBudget(request.thinkingEffort);
@@ -142,6 +150,12 @@ class GeminiAdapter extends LlmProtocolAdapter {
     }
 
     final systemPrompt = request.systemPrompt?.trim();
+    final toolChoiceMode = switch (request.toolChoice) {
+      'none' => 'NONE',
+      'auto' => 'AUTO',
+      'required' => 'ANY',
+      _ => null,
+    };
     return {
       'contents': contents,
       if (systemPrompt != null && systemPrompt.isNotEmpty)
@@ -152,6 +166,10 @@ class GeminiAdapter extends LlmProtocolAdapter {
         },
       if (generationConfig.isNotEmpty) 'generationConfig': generationConfig,
       if (tools.isNotEmpty) 'tools': tools,
+      if (request.tools.isNotEmpty && toolChoiceMode != null)
+        'toolConfig': {
+          'functionCallingConfig': {'mode': toolChoiceMode},
+        },
       ...request.extraBody,
     };
   }

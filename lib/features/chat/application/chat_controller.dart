@@ -1753,14 +1753,24 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       String? workspacePromptSection;
       if (workspaceDirs.length == 1) {
         workspacePromptSection =
-            '当前工作区本地目录：${workspaceDirs.first}\n你可以使用 `workspace_list_files`（按层级返回目录与文件）、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑该目录中的文件。请高效定位并读取所需文件，获取到关键信息后立即给出清晰、完整的最终回答，避免重复调用相同工具。';
+            '当前工作区本地目录：${workspaceDirs.first}\n'
+            '可用文件工具：`workspace_list_files`（广度优先列目录）、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`（同时匹配文件名与正文）、`workspace_write_file`。\n'
+            '执行规范：\n'
+            '1. 调用工具前不要输出“Let me check / 让我看看”等冗长英文或中文过程旁白，直接发起工具调用；\n'
+            '2. 需要查看多个文件时优先在同一轮并行调用，尽量在 1~4 轮内完成核心信息收集，不要盲目遍历整个仓库；\n'
+            '3. 读到目标文档或关键代码后立即停止调用工具，直接用与用户相同的语言给出结构清晰、有深度的最终回答与建议。';
       } else if (workspaceDirs.length > 1) {
         final lines = [
           for (var i = 0; i < workspaceDirs.length; i++)
             '${i + 1}. ${workspaceDirs[i]}',
         ].join('\n');
         workspacePromptSection =
-            '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n你可以使用 `workspace_list_files`、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`、`workspace_write_file` 工具查看、搜索或编辑这些目录中的文件；可通过可选参数 `workspace_root` 指定目标目录（完整路径或文件夹名），或直接传入位于任一关联目录内的绝对路径。获取关键信息后请直接输出最终结论，避免重复调用相同工具。';
+            '当前工作区已关联多个本地目录（首项为默认目录）：\n$lines\n'
+            '可用文件工具：`workspace_list_files`、`workspace_read_file`（单次默认读 500 行）、`workspace_search_files`、`workspace_write_file`（可通过可选参数 `workspace_root` 指定目录或传绝对路径）。\n'
+            '执行规范：\n'
+            '1. 调用工具前不要输出“Let me check / 让我看看”等过程旁白，直接发起工具调用；\n'
+            '2. 尽量在 1~4 轮内并行收集核心信息，不要逐个翻遍仓库；\n'
+            '3. 获取关键信息后立即停止调工具，用与用户相同的语言输出完整最终结论。';
       }
 
       // 1. 组装系统提示词：原系统提示词 + 工作区目录 + 压缩历史摘要 + 响应模式指令 + 本轮已选技能正文 + 可用技能目录
@@ -1861,16 +1871,36 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
       await refreshAvailableTools();
 
-      // 3. 流式推理 + 内置/MCP 多步工具调用循环（最多 15 轮工具调用 + 最终总结步 + 重复调用熔断 + 空回复兜底总结）
+      // 3. 流式推理 + 内置/MCP 多步工具调用循环（只读结果去重缓存 + 多步周期环路检测 + 1次软拦截引导 + 硬熔断强制总结 + 空回复兜底）
       final workingMessages = List<LlmMessageInput>.from(llmMessages);
-      const maxToolSteps = 16;
-      String? lastStepSignature;
-      var duplicateStepStreak = 0;
+      const maxToolSteps = 10;
+      const dedupToolNoticeJson =
+          '{"status":"already_executed","note":"该只读工具已在本轮以相同参数执行过且工作区文件未变更，完整结果已在上方上下文中。请勿重复调用，直接复用已有结果回答用户，或仅针对尚未查看的新目标调用工具。"}';
+      final executedReadOnlySignatures = <String>{};
+      final seenStepSignatures = <String>{};
+      final stepSignatureHistory = <String>[];
+      final usedCallIds = <String>{};
+      var duplicateInterceptCount = 0;
       var forceFinalSynthesis = false;
+      var synthesisPromptInjected = false;
 
       for (var step = 0; step < maxToolSteps; step++) {
         final isFinalSynthesisStep =
             forceFinalSynthesis || step == maxToolSteps - 1;
+        // 到达最终总结步且已经执行过工具时，显式告知模型停止查文件并立刻输出最终回答（避免模型继续写“Let me check...”后空手结束）
+        if (isFinalSynthesisStep &&
+            allToolCalls.isNotEmpty &&
+            !synthesisPromptInjected) {
+          synthesisPromptInjected = true;
+          workingMessages.add(
+            const LlmMessageInput(
+              role: 'user',
+              text:
+                  '【系统提示】工具信息收集已结束，现在禁止再调用任何工具或输出“Let me check / 让我继续查看”等过程旁白。请立刻基于以上已获取的全部文件与工具结果，用用户的语言直接输出完整、结构清晰的最终回答与建议。',
+            ),
+          );
+        }
+
         // 注意：当 workingMessages 已含 role=tool 历史时仍需保留 tools 定义，改用 toolChoice: 'none' 禁用继续调用工具以兼容 OpenAI/DeepSeek/Anthropic 规范
         final request = LlmChatRequest(
           modelId: model.modelId,
@@ -1888,8 +1918,10 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         );
 
         final stepToolBuilders = <int, _ToolCallAccumulator>{};
+        final activeSlotByRawIndex = <int, int>{};
         var nextSyntheticToolIndex = 1000;
         String? stepFinishReason;
+        final contentLenBeforeStep = contentBuf.length;
         stepThinkingBuf = StringBuffer();
         stepSignatureBuf = StringBuffer();
         if (step > 0 || resumeMessage == null) {
@@ -1995,8 +2027,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                         .difference(stepThinkingStartedAt!)
                         .inMilliseconds;
                   }
-                  // 兼容部分中转接口并行调用多个工具时省略 index（全落到 0）的情况：若遇到新 id 则分配独立槽位，防止 JSON 参数拼接损坏
-                  var targetIdx = index;
+                  // 兼容部分中转接口并行调用多个工具时省略 index（全落到 0）的情况：
+                  // 通过 activeSlotByRawIndex 记住当前 raw index 映射到的独立槽位，确保后续不含 id 的参数分片不会错拼回槽位 0
+                  var targetIdx = activeSlotByRawIndex[index] ?? index;
                   final existing = stepToolBuilders[targetIdx];
                   if (existing != null &&
                       id != null &&
@@ -2004,6 +2037,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
                       existing.id.isNotEmpty &&
                       existing.id != id) {
                     targetIdx = nextSyntheticToolIndex++;
+                    activeSlotByRawIndex[index] = targetIdx;
+                  } else {
+                    activeSlotByRawIndex.putIfAbsent(index, () => targetIdx);
                   }
                   final acc = stepToolBuilders.putIfAbsent(
                     targetIdx,
@@ -2066,9 +2102,16 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         for (final idx in sortedIndexes) {
           final acc = stepToolBuilders[idx]!;
           if (acc.name.isEmpty) continue;
+          // 保障同一轮多步调用中每个 tool_call_id 全局唯一，防止部分中转接口每轮复用 "call_0" 导致上下文与 UI 错位
+          final rawId = acc.id.trim();
+          final uniqueCallId =
+              (rawId.isNotEmpty && usedCallIds.add(rawId))
+              ? rawId
+              : 'call_${step}_${idx}_${_uuid.v4().substring(0, 8)}';
+          usedCallIds.add(uniqueCallId);
           stepCalls.add(
             ToolCallBlock(
-              callId: acc.id.isEmpty ? _uuid.v4() : acc.id,
+              callId: uniqueCallId,
               toolName: acc.name,
               argumentsJson: acc.argumentsBuf.isEmpty
                   ? '{}'
@@ -2078,37 +2121,131 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         }
         if (stepCalls.isEmpty) break;
 
-        // 重复工具调用熔断检测：若连续两轮发出完全相同的工具名与参数，跳出循环并强制输出总结，防止空转
-        final currentStepSignature = stepCalls
-            .map((c) => '${c.toolName}:${c.argumentsJson.trim()}')
-            .join('|');
-        if (currentStepSignature == lastStepSignature) {
-          duplicateStepStreak++;
-          if (duplicateStepStreak >= 1) {
+        // 规范化本轮每个工具调用签名，识别：
+        // 1) 已在本轮执行过且期间无写入变更的只读工具重复调用（含同批内部重复）
+        // 2) 跨步完整重复（如 A -> B -> C -> A）及周期性循环（如 A -> B -> A -> B）
+        final stepCallSignatures = [
+          for (final c in stepCalls)
+            canonicalizeToolCallSignature(c.toolName, c.argumentsJson),
+        ];
+        final seenInThisBatch = <String>{};
+        final isDuplicateCall = <bool>[];
+        for (var i = 0; i < stepCalls.length; i++) {
+          final call = stepCalls[i];
+          final sig = stepCallSignatures[i];
+          final isReadOnly = _isCacheableReadOnlyTool(call.toolName);
+          final dup =
+              isReadOnly &&
+              (executedReadOnlySignatures.contains(sig) ||
+                  !seenInThisBatch.add(sig));
+          isDuplicateCall.add(dup);
+        }
+        final allCallsAreCachedDuplicates = isDuplicateCall.every((d) => d);
+        final currentStepSignature = ([...stepCallSignatures]..sort()).join('|');
+        final isRepeatedStep = seenStepSignatures.contains(currentStepSignature);
+        final isCyclicStep = hasRepeatingToolCycle([
+          ...stepSignatureHistory,
+          currentStepSignature,
+        ]);
+
+        if (allCallsAreCachedDuplicates || isRepeatedStep || isCyclicStep) {
+          // 清理本轮伴随重复调用产出的过渡旁白，避免污染最终回答
+          if (contentBuf.length > contentLenBeforeStep) {
+            final prevContent = contentBuf.toString().substring(
+              0,
+              contentLenBeforeStep,
+            );
+            contentBuf
+              ..clear()
+              ..write(prevContent);
+          }
+          final shouldHardBreak =
+              duplicateInterceptCount >= 1 ||
+              isCyclicStep ||
+              step >= maxToolSteps - 2;
+          if (shouldHardBreak) {
             AppLogger.warning(
-              '检测到重复工具调用，已触发熔断并转入最终总结: $currentStepSignature',
+              '检测到重复/循环工具调用，已触发硬熔断并强制输出最终总结: $currentStepSignature',
             );
+            stepTextBuf = StringBuffer();
+            stepThinkingBuf = StringBuffer();
+            stepSignatureBuf = StringBuffer();
+            stepThinkingStartedAt = null;
+            stepThinkingDurationMs = null;
+            draft = draft.copyWith(
+              isCurrentStepThinking: false,
+              clearThinkingStartedAt: true,
+              clearThinkingDurationMs: true,
+              contentText: contentBuf.toString(),
+              orderedBlocks: List.unmodifiable(committedBlocks),
+            );
+            _setStreamingState(conversation.id, draft, immediate: true);
             forceFinalSynthesis = true;
-            workingMessages.add(
-              const LlmMessageInput(
-                role: 'user',
-                text: '你已经获取了该工具的结果，请不要重复调用，直接基于已有信息给出完整回答与建议。',
-              ),
-            );
             continue;
           }
-        } else {
-          lastStepSignature = currentStepSignature;
-          duplicateStepStreak = 0;
+
+          // 首次整步重复只读调用：不重跑磁盘/网络、不渲染重复工具卡片，仅通过紧凑 tool 响应软拦截引导模型直接作答或查询新目标
+          duplicateInterceptCount++;
+          AppLogger.warning(
+            '拦截到重复只读工具调用（第 $duplicateInterceptCount 次，已跳过重跑并提示模型复用上下文）: $currentStepSignature',
+          );
+          final stepThinkingForContext = stepThinkingBuf.toString();
+          final stepSignatureForContext = stepSignatureBuf.toString();
+          stepTextBuf = StringBuffer();
+          commitCurrentStepSegments();
+          draft = draft.copyWith(
+            isCurrentStepThinking: false,
+            clearThinkingStartedAt: true,
+            clearThinkingDurationMs: true,
+            contentText: contentBuf.toString(),
+            orderedBlocks: List.unmodifiable(committedBlocks),
+          );
+          _setStreamingState(conversation.id, draft, immediate: true);
+
+          workingMessages.add(
+            LlmMessageInput(
+              role: 'assistant',
+              text: '',
+              thinkingText: stepThinkingForContext.isEmpty
+                  ? null
+                  : stepThinkingForContext,
+              thinkingSignature: stepSignatureForContext.isEmpty
+                  ? null
+                  : stepSignatureForContext,
+              toolCalls: [
+                for (final tc in stepCalls)
+                  LlmToolCallInput(
+                    id: tc.callId,
+                    name: tc.toolName,
+                    argumentsJson: tc.argumentsJson,
+                  ),
+              ],
+            ),
+          );
+          for (final tc in stepCalls) {
+            workingMessages.add(
+              LlmMessageInput(
+                role: 'tool',
+                text: dedupToolNoticeJson,
+                toolCallId: tc.callId,
+                toolName: tc.toolName,
+              ),
+            );
+          }
+          continue;
         }
 
-        // 先将本轮工具调用之前产生的思考/正文文本固化在时间线前部，再追加工具调用块
+        // 先将本轮工具调用之前产生的思考/正文文本固化在时间线前部，再仅追加尚未执行过的新工具调用块到 UI
+        final visibleCalls = <ToolCallBlock>[
+          for (var i = 0; i < stepCalls.length; i++)
+            if (!isDuplicateCall[i]) stepCalls[i],
+        ];
         final stepTextForContext = stepTextBuf.toString();
         final stepThinkingForContext = stepThinkingBuf.toString();
         final stepSignatureForContext = stepSignatureBuf.toString();
         commitCurrentStepSegments();
-        allToolCalls.addAll(stepCalls);
-        committedBlocks.addAll(stepCalls);
+        allToolCalls.addAll(visibleCalls);
+        committedBlocks.addAll(visibleCalls);
         draft = draft.copyWith(
           isCurrentStepThinking: false,
           clearThinkingStartedAt: true,
@@ -2149,8 +2286,26 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           () => <String>{},
         );
         var shouldRefreshMcpTools = false;
-        for (final tc in stepCalls) {
+        var executedMutatingToolInStep = false;
+        var allExecutedSucceeded = true;
+        for (var callIdx = 0; callIdx < stepCalls.length; callIdx++) {
           if (cancelToken.isCancelled) break;
+          final tc = stepCalls[callIdx];
+          final callSig = stepCallSignatures[callIdx];
+
+          // 混合并行批次中的重复只读子调用：直接返回去重提示，不重复读写磁盘也不污染上下文
+          if (isDuplicateCall[callIdx]) {
+            workingMessages.add(
+              LlmMessageInput(
+                role: 'tool',
+                text: dedupToolNoticeJson,
+                toolCallId: tc.callId,
+                toolName: tc.toolName,
+              ),
+            );
+            continue;
+          }
+
           Map<String, dynamic> parsedArgs = const {};
           try {
             final decoded = jsonDecode(tc.argumentsJson);
@@ -2191,6 +2346,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             }
             if (cancelToken.isCancelled) break;
             if (!allowed) {
+              allExecutedSucceeded = false;
               execResult = const McpToolExecutionResult(
                 content: '用户拒绝了该工具的执行请求。',
                 isError: true,
@@ -2274,14 +2430,37 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           );
           _setStreamingState(conversation.id, draft, immediate: true);
 
+          if (!execResult.isError) {
+            if (_isCacheableReadOnlyTool(tc.toolName)) {
+              executedReadOnlySignatures.add(callSig);
+            } else {
+              // 写入/变更类工具或外部 MCP 工具执行后，清空只读缓存以允许重新读取校验最新状态
+              executedMutatingToolInStep = true;
+              executedReadOnlySignatures.clear();
+              seenStepSignatures.clear();
+            }
+          } else {
+            allExecutedSucceeded = false;
+          }
+
+          // 控制回传给模型的单条工具输出上限，避免超长上下文导致模型退化或重复输出
+          final rawToolTextForLlm = llmToolText ?? execResult.content;
+          final cappedToolTextForLlm = rawToolTextForLlm.length > 16000
+              ? '${rawToolTextForLlm.substring(0, 16000)}\n...[输出过长已截断]'
+              : rawToolTextForLlm;
           workingMessages.add(
             LlmMessageInput(
               role: 'tool',
-              text: llmToolText ?? execResult.content,
+              text: cappedToolTextForLlm,
               toolCallId: tc.callId,
               toolName: tc.toolName,
             ),
           );
+        }
+
+        stepSignatureHistory.add(currentStepSignature);
+        if (!executedMutatingToolInStep && allExecutedSucceeded) {
+          seenStepSignatures.add(currentStepSignature);
         }
 
         // 若本轮 AI 新创建或连接了 MCP 服务，立即刷新工具清单供下一轮直接调用
@@ -2897,6 +3076,120 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     } finally {
       titleTracker.finish(conversationId);
     }
+  }
+
+  /// 判断是否为单轮内幂等可去重的只读内置工具（写入/外部状态变更发生时自动失效）
+  static bool _isCacheableReadOnlyTool(String toolName) {
+    return BuiltinAgentToolsService.readOnlyBuiltinToolNames.contains(
+          toolName,
+        ) ||
+        toolName == BuiltinAgentToolsService.toolWebSearch ||
+        toolName == BuiltinAgentToolsService.toolFetchWebpage ||
+        toolName == BuiltinAgentToolsService.toolSearchSkillsSh;
+  }
+
+  /// 计算语义等价的工具调用规范化签名（递归排序 JSON 键、归一化默认路径与默认分页参数，防止空格/键序差异逃逸去重）
+  static String canonicalizeToolCallSignature(
+    String toolName,
+    String argumentsJson,
+  ) {
+    try {
+      final decoded = jsonDecode(argumentsJson);
+      if (decoded is Map) {
+        final normalized = <String, dynamic>{};
+        for (final entry in decoded.entries) {
+          final key = entry.key.toString();
+          final val = _canonicalizeJsonValue(entry.value);
+          if (val == null) continue;
+          normalized[key] = val;
+        }
+
+        // 归一化工作区与搜索工具的等价默认参数
+        String? normalizeRelPath(dynamic raw) {
+          if (raw is! String) return null;
+          var s = raw.trim().replaceAll(r'\', '/');
+          while (s.startsWith('./')) {
+            s = s.substring(2);
+          }
+          while (s.length > 1 && s.endsWith('/')) {
+            s = s.substring(0, s.length - 1);
+          }
+          return s;
+        }
+
+        if (toolName == BuiltinAgentToolsService.toolWorkspaceListFiles) {
+          final rel = normalizeRelPath(normalized['relative_path']);
+          if (rel == null || rel.isEmpty || rel == '.') {
+            normalized.remove('relative_path');
+          } else {
+            normalized['relative_path'] = rel;
+          }
+          if (normalized['max_depth'] == 2) {
+            normalized.remove('max_depth');
+          }
+        } else if (toolName ==
+            BuiltinAgentToolsService.toolWorkspaceSearchFiles) {
+          final rel = normalizeRelPath(normalized['relative_path']);
+          if (rel == null || rel.isEmpty || rel == '.') {
+            normalized.remove('relative_path');
+          } else {
+            normalized['relative_path'] = rel;
+          }
+        } else if (toolName == BuiltinAgentToolsService.toolWorkspaceReadFile) {
+          final rel = normalizeRelPath(normalized['relative_path']);
+          if (rel != null) {
+            normalized['relative_path'] = rel;
+          }
+          if (normalized['start_line'] == 1) {
+            normalized.remove('start_line');
+          }
+          if (normalized['max_lines'] == 500) {
+            normalized.remove('max_lines');
+          }
+        } else if (toolName == BuiltinAgentToolsService.toolWebSearch) {
+          if (normalized['max_results'] == 6) {
+            normalized.remove('max_results');
+          }
+        }
+
+        final sorted = _canonicalizeJsonValue(normalized);
+        return '$toolName:${jsonEncode(sorted)}';
+      }
+    } catch (_) {}
+    return '$toolName:${argumentsJson.trim()}';
+  }
+
+  static dynamic _canonicalizeJsonValue(dynamic value) {
+    if (value is String) {
+      return value.trim();
+    }
+    if (value is Map) {
+      final keys = value.keys.map((k) => k.toString()).toList()..sort();
+      return <String, dynamic>{
+        for (final k in keys) k: _canonicalizeJsonValue(value[k]),
+      };
+    }
+    if (value is List) {
+      return [for (final item in value) _canonicalizeJsonValue(item)];
+    }
+    return value;
+  }
+
+  /// 检测工具调用步骤序列末尾是否出现周期为 1~3 的重复循环（如 A→A、A→B→A→B、A→B→C→A→B→C）
+  static bool hasRepeatingToolCycle(List<String> history) {
+    final n = history.length;
+    for (var period = 1; period <= 3; period++) {
+      if (n < period * 2) continue;
+      var matched = true;
+      for (var i = 0; i < period; i++) {
+        if (history[n - period + i] != history[n - 2 * period + i]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+    return false;
   }
 
   /// 判断工具名是否属于可能产生写入、删除、命令执行或外部状态变更的风险操作

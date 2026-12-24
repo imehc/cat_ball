@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -51,7 +53,8 @@ class MessageListView extends HookConsumerWidget {
     final scrollController = useScrollController();
     final viewportKey = useMemoized(GlobalKey.new);
     final itemKeysRef = useRef<Map<String, GlobalKey>>({});
-    final autoScrollEnabled = useState(true);
+    final autoScrollEnabled = useRef<bool>(true);
+    final scrollBottomScheduled = useRef<bool>(false);
     final showScrollToBottom = useState(false);
     final activeUserMsgId = useState<String?>(null);
     final tokens = context.tokens;
@@ -105,7 +108,10 @@ class MessageListView extends HookConsumerWidget {
     }
 
     final lastPixels = useRef<double>(0.0);
-    final isProgrammaticScroll = useRef(false);
+    final lastMaxScrollExtent = useRef<double>(0.0);
+    final programmaticScrollDepth = useRef<int>(0);
+    final isAnimatingToBottom = useRef<bool>(false);
+    final jumpToBottomEpoch = useRef<int>(0);
     final outlineThrottleTimer = useRef<Timer?>(null);
     final measuredHeights = useRef<Map<String, double>>({});
 
@@ -127,7 +133,7 @@ class MessageListView extends HookConsumerWidget {
     }
 
     void scheduleOutlineSync() {
-      if (isProgrammaticScroll.value) return;
+      if (programmaticScrollDepth.value > 0) return;
       if (outlineThrottleTimer.value != null) return;
       outlineThrottleTimer.value = Timer(
         const Duration(milliseconds: 80),
@@ -140,15 +146,46 @@ class MessageListView extends HookConsumerWidget {
     }
 
     void scrollToBottomIfPinned() {
-      if (!autoScrollEnabled.value || !scrollController.hasClients) return;
+      if (!scrollController.hasClients) return;
+      if (scrollBottomScheduled.value) return;
+      scrollBottomScheduled.value = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!autoScrollEnabled.value || !scrollController.hasClients) return;
-        final maxExtent = scrollController.position.maxScrollExtent;
-        if (scrollController.position.pixels < maxExtent) {
-          scrollController.jumpTo(maxExtent);
-          lastPixels.value = maxExtent;
+        scrollBottomScheduled.value = false;
+        if (!scrollController.hasClients) return;
+        final pos = scrollController.position;
+        final maxExtent = pos.maxScrollExtent;
+        lastMaxScrollExtent.value = maxExtent;
+        if (!autoScrollEnabled.value) {
+          // 用户当前已解除锁底在上方阅读：若新流式内容撑大列表使距底超过阈值，及时浮现「回到底部」按钮
+          final shouldShow = (maxExtent - pos.pixels) > 120;
+          if (showScrollToBottom.value != shouldShow) {
+            showScrollToBottom.value = shouldShow;
+          }
+          return;
+        }
+        if (isAnimatingToBottom.value) return;
+        if (pos.pixels < maxExtent) {
+          programmaticScrollDepth.value++;
+          try {
+            scrollController.jumpTo(maxExtent);
+            lastPixels.value = maxExtent;
+          } finally {
+            programmaticScrollDepth.value = math.max(
+              0,
+              programmaticScrollDepth.value - 1,
+            );
+          }
         }
       });
+    }
+
+    void detachAutoScrollByUser() {
+      if (autoScrollEnabled.value) {
+        autoScrollEnabled.value = false;
+      }
+      if (isAnimatingToBottom.value) {
+        isAnimatingToBottom.value = false;
+      }
     }
 
     useEffect(() {
@@ -156,18 +193,24 @@ class MessageListView extends HookConsumerWidget {
         if (!scrollController.hasClients) return;
         final pos = scrollController.position;
         final distanceFromBottom = pos.maxScrollExtent - pos.pixels;
-        final nearBottom = distanceFromBottom <= 96;
-        // 仅当用户主动向上滚离底部时才关闭自动滚底；内容自然增高导致 maxScrollExtent 变大时保持锁底
-        if (!isProgrammaticScroll.value) {
-          if (nearBottom) {
-            if (!autoScrollEnabled.value) autoScrollEnabled.value = true;
-          } else if (pos.pixels < lastPixels.value - 2) {
-            if (autoScrollEnabled.value) autoScrollEnabled.value = false;
+        // 优先检测用户向上滚动：只要离开底部区域且偏移量减小，立刻解除锁底；
+        // 同时豁免 macOS/iOS 底部越界弹性回弹（pixels >= maxScrollExtent - 1），避免回弹误关锁底。
+        if (programmaticScrollDepth.value == 0) {
+          final isAtOrPastBottom = pos.pixels >= pos.maxScrollExtent - 1.0;
+          final scrolledUp =
+              !isAtOrPastBottom && pos.pixels < lastPixels.value - 0.5;
+          final scrolledDown = pos.pixels > lastPixels.value + 0.5;
+          if (scrolledUp) {
+            autoScrollEnabled.value = false;
+          } else if ((scrolledDown && distanceFromBottom <= 24) ||
+              distanceFromBottom <= 4) {
+            autoScrollEnabled.value = true;
           }
         }
         lastPixels.value = pos.pixels;
+        lastMaxScrollExtent.value = pos.maxScrollExtent;
 
-        final shouldShow = !autoScrollEnabled.value && distanceFromBottom > 180;
+        final shouldShow = !autoScrollEnabled.value && distanceFromBottom > 120;
         if (showScrollToBottom.value != shouldShow) {
           showScrollToBottom.value = shouldShow;
         }
@@ -181,6 +224,27 @@ class MessageListView extends HookConsumerWidget {
       });
       return () => scrollController.removeListener(onScroll);
     }, [scrollController, userNodes]);
+
+    // 切换会话时重新启用自动滚底；新发送用户消息时自动贴底跟随新回复
+    useEffect(() {
+      autoScrollEnabled.value = true;
+      showScrollToBottom.value = false;
+      return null;
+    }, [conversationId]);
+
+    final lastPathMessageId = activePath.isEmpty
+        ? null
+        : activePath.last.message.id;
+    final lastPathRole = activePath.isEmpty
+        ? null
+        : activePath.last.message.role;
+    useEffect(() {
+      if (lastPathRole == 'user') {
+        autoScrollEnabled.value = true;
+        showScrollToBottom.value = false;
+      }
+      return null;
+    }, [lastPathMessageId]);
 
     final streamLengthKey =
         (streamingMessage?.thinkingText.length ?? 0) +
@@ -197,11 +261,44 @@ class MessageListView extends HookConsumerWidget {
       autoScrollEnabled.value = true;
       showScrollToBottom.value = false;
       if (!scrollController.hasClients) return;
-      scrollController.animateTo(
-        scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      final epoch = ++jumpToBottomEpoch.value;
+      isAnimatingToBottom.value = true;
+      programmaticScrollDepth.value++;
+      scrollController
+          .animateTo(
+            scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+            programmaticScrollDepth.value = math.max(
+              0,
+              programmaticScrollDepth.value - 1,
+            );
+            if (jumpToBottomEpoch.value == epoch) {
+              isAnimatingToBottom.value = false;
+            }
+            if (!scrollController.hasClients) return;
+            // 若动画期间又有新流式内容撑高列表且用户未主动向上滚离，立即贴紧最新底部并继续自动跟随
+            final latestMax = scrollController.position.maxScrollExtent;
+            if (autoScrollEnabled.value &&
+                scrollController.position.pixels < latestMax - 0.5) {
+              programmaticScrollDepth.value++;
+              try {
+                scrollController.jumpTo(latestMax);
+                lastPixels.value = latestMax;
+              } finally {
+                programmaticScrollDepth.value = math.max(
+                  0,
+                  programmaticScrollDepth.value - 1,
+                );
+              }
+            } else {
+              lastPixels.value = scrollController.position.pixels;
+            }
+            lastMaxScrollExtent.value =
+                scrollController.position.maxScrollExtent;
+          });
     }
 
     /// 计算已挂载目标项相对于视口顶部的精确目标滚动偏移量
@@ -256,8 +353,9 @@ class MessageListView extends HookConsumerWidget {
     Future<void> jumpToMessage(String messageId) async {
       if (!scrollController.hasClients || activePath.isEmpty) return;
       autoScrollEnabled.value = false;
+      isAnimatingToBottom.value = false;
       activeUserMsgId.value = messageId;
-      isProgrammaticScroll.value = true;
+      programmaticScrollDepth.value++;
 
       try {
         // 1. 目标已在可视区/缓存区内：一次直接平滑滚动到精确位置，绝不跳变也不回弹
@@ -293,7 +391,10 @@ class MessageListView extends HookConsumerWidget {
           );
         }
       } finally {
-        isProgrammaticScroll.value = false;
+        programmaticScrollDepth.value = math.max(
+          0,
+          programmaticScrollDepth.value - 1,
+        );
         if (scrollController.hasClients) {
           lastPixels.value = scrollController.offset;
         }
@@ -346,28 +447,84 @@ class MessageListView extends HookConsumerWidget {
     // 1. maxScrollExtent 始终 100% 精确，向后滚动与大纲跳转彻底杜绝 Sliver 估算过冲导致的短暂白屏与回弹；
     // 2. GomaoMarkdownBody 已内置 AST 缓存且每条消息隔离 RepaintBoundary，滚动全程 GPU 图层合成丝滑流畅。
     // 超长对话（> 80 条）自动切回懒加载 ListView.builder 兼顾内存占用。
-    final listView = CupertinoScrollbar(
-      controller: scrollController,
-      child: totalCount <= 80
-          ? SingleChildScrollView(
-              key: viewportKey,
-              controller: scrollController,
-              padding: listPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < totalCount; i++) buildMessageRow(i),
-                ],
-              ),
-            )
-          : ListView.builder(
-              key: viewportKey,
-              controller: scrollController,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
-              padding: listPadding,
-              itemCount: totalCount,
-              itemBuilder: (context, index) => buildMessageRow(index),
-            ),
+    // 外层叠加 PointerSignal + ScrollNotification 监听：用户只要通过滚轮、触控板、拖动滚动条或触屏向上滑动，
+    // 立即同步解除锁底，彻底杜绝流式 60fps 渲染时把用户强行拽回底部。
+    final listView = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent && event.scrollDelta.dy < 0) {
+          detachAutoScrollByUser();
+        }
+      },
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          if (notification.depth != 0) return false;
+          final maxExtent = notification.metrics.maxScrollExtent;
+          final pixels = notification.metrics.pixels;
+          final grew = maxExtent > lastMaxScrollExtent.value + 0.5;
+          lastMaxScrollExtent.value = maxExtent;
+          if (grew &&
+              autoScrollEnabled.value &&
+              !isAnimatingToBottom.value &&
+              pixels < maxExtent - 0.5) {
+            scrollToBottomIfPinned();
+          }
+          final shouldShow =
+              !autoScrollEnabled.value && (maxExtent - pixels) > 120;
+          if (showScrollToBottom.value != shouldShow) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!scrollController.hasClients) return;
+              final pos = scrollController.position;
+              final latestShow =
+                  !autoScrollEnabled.value &&
+                  (pos.maxScrollExtent - pos.pixels) > 120;
+              if (showScrollToBottom.value != latestShow) {
+                showScrollToBottom.value = latestShow;
+              }
+            });
+          }
+          return false;
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification.depth != 0) return false;
+            if (notification is UserScrollNotification &&
+                notification.direction == ScrollDirection.forward) {
+              detachAutoScrollByUser();
+            } else if (notification is ScrollUpdateNotification &&
+                programmaticScrollDepth.value == 0 &&
+                (notification.scrollDelta ?? 0) < -0.5 &&
+                notification.metrics.pixels <
+                    notification.metrics.maxScrollExtent - 1.0) {
+              detachAutoScrollByUser();
+            }
+            return false;
+          },
+          child: CupertinoScrollbar(
+            controller: scrollController,
+            child: totalCount <= 80
+                ? SingleChildScrollView(
+                    key: viewportKey,
+                    controller: scrollController,
+                    padding: listPadding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < totalCount; i++) buildMessageRow(i),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    key: viewportKey,
+                    controller: scrollController,
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+                    padding: listPadding,
+                    itemCount: totalCount,
+                    itemBuilder: (context, index) => buildMessageRow(index),
+                  ),
+          ),
+        ),
+      ),
     );
 
     return Stack(
@@ -1515,14 +1672,6 @@ class _StreamingAssistantTile extends ConsumerWidget {
         (liveBlocks.last is ToolCallBlock ||
             liveBlocks.last is ToolResultBlock);
 
-    final statusBadgeText = hasRunningTool
-        ? l10n.streamingStatusRunningTool
-        : streaming.isThinkingActive
-        ? l10n.streamingStatusThinking
-        : waitingAfterTools
-        ? l10n.streamingStatusAnalyzing
-        : l10n.streamingStatusGenerating;
-
     final rendered = _buildChronologicalBlockWidgets(
       blocks: liveBlocks,
       toolResults: toolResultsMap,
@@ -1552,29 +1701,6 @@ class _StreamingAssistantTile extends ConsumerWidget {
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                 ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: tokens.surfaceSecondary,
-                borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CupertinoActivityIndicator(radius: 5),
-                  const SizedBox(width: 5),
-                  Text(
-                    statusBadgeText,
-                    style: TextStyle(
-                      color: tokens.textTertiary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
               ),
             ),
           ],

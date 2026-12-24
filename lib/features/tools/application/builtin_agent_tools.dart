@@ -1493,6 +1493,7 @@ class BuiltinAgentToolsService {
         'total_lines': lines.length,
         'start_line': startLine,
         'end_line': endExclusive,
+        'eof': endExclusive >= lines.length,
         'content': buf.toString(),
       }),
     );

@@ -97,7 +97,7 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
     if (msg.role == 'assistant' && msg.toolCalls.isNotEmpty) {
       return {
         'role': 'assistant',
-        'content': msg.text.isEmpty ? null : msg.text,
+        'content': msg.text.isEmpty ? '' : msg.text,
         if (msg.thinkingText != null && msg.thinkingText!.isNotEmpty)
           'reasoning_content': msg.thinkingText,
         'tool_calls': msg.toolCalls

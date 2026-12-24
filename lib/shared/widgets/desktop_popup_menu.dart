@@ -961,3 +961,135 @@ class DesktopDialogShell extends StatelessWidget {
     );
   }
 }
+
+/// 自适应确认弹窗：桌面端采用原生极简卡片对话框（左对齐文案、右对齐按钮、支持 Esc/Enter），移动端保持 iOS 原生 `CupertinoAlertDialog`
+Future<bool> showAdaptiveConfirmDialog({
+  required BuildContext context,
+  required String title,
+  required String message,
+  required String confirmLabel,
+  String? cancelLabel,
+  bool isDestructive = false,
+}) async {
+  final l10n = context.l10n;
+  final effectiveCancel = cancelLabel ?? l10n.cancel;
+
+  if (!PlatformUtils.isDesktop && context.isCompactLayout) {
+    final result = await showCupertinoDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) => CupertinoAlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(effectiveCancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: isDestructive,
+            isDefaultAction: !isDestructive,
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
+  final result = await showCupertinoDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx) {
+      final tokens = dialogCtx.tokens;
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter): () =>
+              Navigator.of(dialogCtx).pop(true),
+        },
+        child: DesktopDialogShell(
+          maxWidth: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  color: tokens.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 13.5,
+                  height: 1.5,
+                  fontWeight: FontWeight.w400,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(32, 32),
+                      color: tokens.surfaceSecondary,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      onPressed: () => Navigator.of(dialogCtx).pop(false),
+                      child: Text(
+                        effectiveCancel,
+                        style: TextStyle(
+                          color: tokens.textPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      minimumSize: const Size(32, 32),
+                      color: isDestructive ? tokens.danger : tokens.accent,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      onPressed: () => Navigator.of(dialogCtx).pop(true),
+                      child: Text(
+                        confirmLabel,
+                        style: TextStyle(
+                          color: isDestructive
+                              ? CupertinoColors.white
+                              : tokens.onAccent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  return result ?? false;
+}

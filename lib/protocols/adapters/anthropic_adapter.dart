@@ -62,7 +62,17 @@ class AnthropicAdapter extends LlmProtocolAdapter {
 
     for (final msg in request.messages) {
       if (msg.role == 'system') continue;
-      messages.add(_encodeMessage(msg));
+      final encoded = _encodeMessage(msg);
+      final encodedContent = encoded['content'] as List<Map<String, dynamic>>;
+      if (encodedContent.isEmpty) continue;
+      // Anthropic 协议严格要求 user/assistant 交替：并行工具返回的多个 tool_result 及紧随其后的 user 提示须合并至同一条 user 消息
+      if (messages.isNotEmpty && messages.last['role'] == encoded['role']) {
+        final prevContent =
+            messages.last['content'] as List<Map<String, dynamic>>;
+        prevContent.addAll(encodedContent);
+      } else {
+        messages.add(encoded);
+      }
     }
 
     final budget = _thinkingBudget(request.thinkingEffort);
@@ -112,8 +122,8 @@ class AnthropicAdapter extends LlmProtocolAdapter {
     if (msg.role == 'tool') {
       return {
         'role': 'user',
-        'content': [
-          {
+        'content': <Map<String, dynamic>>[
+          <String, dynamic>{
             'type': 'tool_result',
             'tool_use_id': msg.toolCallId ?? '',
             'content': msg.text,

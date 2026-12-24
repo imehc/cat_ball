@@ -1055,29 +1055,18 @@ class _WorkspaceTile extends HookConsumerWidget {
     );
   }
 
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) {
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    return showCupertinoDialog<void>(
+    final confirmed = await showAdaptiveConfirmDialog(
       context: context,
-      builder: (dialogCtx) => CupertinoAlertDialog(
-        title: Text(l10n.deleteWorkspaceTitle),
-        content: Text(l10n.deleteWorkspaceMessage),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: Text(l10n.cancel),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () {
-              Navigator.of(dialogCtx).pop();
-              ref.read(workspacesProvider.notifier).remove(workspace.id);
-            },
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      title: l10n.deleteWorkspaceTitle,
+      message: l10n.deleteWorkspaceMessage,
+      confirmLabel: l10n.delete,
+      isDestructive: true,
     );
+    if (confirmed) {
+      await ref.read(workspacesProvider.notifier).remove(workspace.id);
+    }
   }
 }
 
@@ -1426,73 +1415,139 @@ class _ConversationTile extends HookConsumerWidget {
     final l10n = context.l10n;
     final controller = TextEditingController(text: conversation.title);
 
+    void submit(BuildContext dialogContext) {
+      final nextTitle = controller.text.trim();
+      if (nextTitle.isNotEmpty) {
+        ref
+            .read(conversationActionsProvider.notifier)
+            .rename(conversation.id, nextTitle);
+      }
+      Navigator.of(dialogContext).pop();
+    }
+
+    if (!PlatformUtils.isDesktop && context.isCompactLayout) {
+      showCupertinoDialog<void>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: Text(l10n.rename),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: CupertinoTextField(
+              controller: controller,
+              autofocus: true,
+              onSubmitted: (_) => submit(dialogContext),
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(l10n.cancel),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => submit(dialogContext),
+              child: Text(l10n.save),
+            ),
+          ],
+        ),
+      ).whenComplete(controller.dispose);
+      return;
+    }
+
     showCupertinoDialog<void>(
       context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        title: Text(l10n.rename),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: controller,
-            autofocus: true,
-            onSubmitted: (value) {
-              if (value.trim().isNotEmpty) {
-                ref
-                    .read(conversationActionsProvider.notifier)
-                    .rename(conversation.id, value);
-              }
-              Navigator.of(dialogContext).pop();
-            },
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        final tokens = dialogContext.tokens;
+        return DesktopDialogShell(
+          maxWidth: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.rename,
+                style: TextStyle(
+                  color: tokens.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 12),
+              CupertinoTextField(
+                controller: controller,
+                autofocus: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                onSubmitted: (_) => submit(dialogContext),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(32, 32),
+                    color: tokens.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: Text(
+                      l10n.cancel,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(32, 32),
+                    color: tokens.accent,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    onPressed: () => submit(dialogContext),
+                    child: Text(
+                      l10n.save,
+                      style: TextStyle(
+                        color: tokens.onAccent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(l10n.cancel),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () {
-              final nextTitle = controller.text.trim();
-              if (nextTitle.isNotEmpty) {
-                ref
-                    .read(conversationActionsProvider.notifier)
-                    .rename(conversation.id, nextTitle);
-              }
-              Navigator.of(dialogContext).pop();
-            },
-            child: Text(l10n.save),
-          ),
-        ],
-      ),
+        );
+      },
     ).whenComplete(controller.dispose);
   }
 
-  void _showDeleteConfirm(BuildContext context, WidgetRef ref) {
+  Future<void> _showDeleteConfirm(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    showCupertinoDialog<void>(
+    final confirmed = await showAdaptiveConfirmDialog(
       context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        title: Text(l10n.deleteConfirmTitle),
-        content: Text(l10n.deleteConfirmMessage),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(l10n.cancel),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              ref
-                  .read(conversationActionsProvider.notifier)
-                  .delete(conversation.id);
-            },
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      title: l10n.deleteConfirmTitle,
+      message: l10n.deleteConfirmMessage,
+      confirmLabel: l10n.delete,
+      isDestructive: true,
     );
+    if (confirmed) {
+      await ref
+          .read(conversationActionsProvider.notifier)
+          .delete(conversation.id);
+    }
   }
 }
 

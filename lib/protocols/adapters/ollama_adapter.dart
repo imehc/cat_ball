@@ -44,6 +44,16 @@ class OllamaAdapter extends LlmProtocolAdapter {
     }
 
     for (final msg in request.messages) {
+      if (msg.role == 'tool') {
+        messages.add({
+          'role': 'tool',
+          'content': msg.text,
+          if (msg.toolName != null && msg.toolName!.isNotEmpty)
+            'tool_name': msg.toolName,
+        });
+        continue;
+      }
+
       final images = <String>[];
       final docTexts = <String>[];
 
@@ -63,11 +73,23 @@ class OllamaAdapter extends LlmProtocolAdapter {
         if (msg.text.isNotEmpty) msg.text,
       ].join('\n\n');
 
-      messages.add({
+      final encoded = <String, dynamic>{
         'role': msg.role,
         'content': combinedText,
         if (images.isNotEmpty) 'images': images,
-      });
+      };
+      if (msg.role == 'assistant' && msg.toolCalls.isNotEmpty) {
+        encoded['tool_calls'] = [
+          for (final tc in msg.toolCalls)
+            {
+              'function': {
+                'name': tc.name,
+                'arguments': _tryDecodeArgs(tc.argumentsJson),
+              },
+            },
+        ];
+      }
+      messages.add(encoded);
     }
 
     final options = <String, dynamic>{
@@ -83,7 +105,7 @@ class OllamaAdapter extends LlmProtocolAdapter {
       'stream': true,
       if (request.thinkingEffort != ThinkingEffort.off) 'think': true,
       if (options.isNotEmpty) 'options': options,
-      if (request.tools.isNotEmpty)
+      if (request.tools.isNotEmpty && request.toolChoice != 'none')
         'tools': request.tools
             .map(
               (t) => {
@@ -98,6 +120,14 @@ class OllamaAdapter extends LlmProtocolAdapter {
             .toList(),
       ...request.extraBody,
     };
+  }
+
+  static Map<String, dynamic> _tryDecodeArgs(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return const {};
   }
 
   @override

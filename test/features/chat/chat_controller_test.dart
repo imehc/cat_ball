@@ -314,4 +314,206 @@ void main() {
     final afterRegen = await db.conversationDao.getConversationById(activeId);
     expect(afterRegen?.title, '平滑打字机流式方案');
   });
+
+  test('canonicalizeToolCallSignature 与 hasRepeatingToolCycle 正确识别语义等价与多步周期环路', () {
+    // JSON 键序、空格与默认参数归一化
+    expect(
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_read_file',
+        '{"relative_path":"./docs/DESKTOP_PRODUCT_ANALYSIS.md","start_line":1,"max_lines":500}',
+      ),
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_read_file',
+        '{ "relative_path" : "docs/DESKTOP_PRODUCT_ANALYSIS.md" }',
+      ),
+    );
+    expect(
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_list_files',
+        '{"relative_path": ".", "max_depth": 2}',
+      ),
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_list_files',
+        '{}',
+      ),
+    );
+    expect(
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_search_files',
+        '{"relative_path": "./", "query": "DESKTOP_PRODUCT_ANALYSIS"}',
+      ),
+      ChatController.canonicalizeToolCallSignature(
+        'workspace_search_files',
+        '{"query": "DESKTOP_PRODUCT_ANALYSIS"}',
+      ),
+    );
+
+    // 1~3 步周期循环检测
+    expect(ChatController.hasRepeatingToolCycle(['A', 'A']), isTrue);
+    expect(ChatController.hasRepeatingToolCycle(['A', 'B', 'A', 'B']), isTrue);
+    expect(
+      ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A', 'B', 'C']),
+      isTrue,
+    );
+    expect(ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A']), isFalse);
+  });
+
+  test('多步跨轮重复只读工具调用（A→B→A→B）被去重拦截并在二次重复时硬熔断强制总结', () async {
+    var turn = 0;
+    final observedToolChoices = <String?>[];
+    final observedToolPayloads = <List<String>>[];
+
+    final adapter = _ScriptedAdapter((req, _) async* {
+      if (req.systemPrompt?.contains('对话标题') == true) {
+        yield const ContentDeltaEvent('工具去重测试');
+        yield const DoneEvent(finishReason: 'stop');
+        return;
+      }
+      turn++;
+      observedToolChoices.add(req.toolChoice);
+      observedToolPayloads.add([
+        for (final m in req.messages)
+          if (m.role == 'tool') m.text,
+      ]);
+
+      if (turn == 1) {
+        // 第 1 步：调用 list_skills
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'call_0',
+          name: 'list_skills',
+          argumentsDelta: '{}',
+        );
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else if (turn == 2) {
+        // 第 2 步：调用 list_mcp_servers（特意复用相同 id: call_0 验证跨轮 ID 去重）
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'call_0',
+          name: 'list_mcp_servers',
+          argumentsDelta: '{}',
+        );
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else if (turn == 3) {
+        // 第 3 步：思考后跨步重调第 1 步的 list_skills（旧版相邻签名比对会漏掉！）
+        yield const ThinkingDeltaEvent('重新想了一分钟');
+        yield const ContentDeltaEvent('让我再查一次技能列表');
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'call_0',
+          name: 'list_skills',
+          argumentsDelta: '{ }',
+        );
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else if (turn == 4) {
+        // 第 4 步：顽固模型仍再次重调 list_mcp_servers -> 应触发硬熔断，不再重跑工具
+        yield const ContentDeltaEvent('让我再查一次 MCP');
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'call_0',
+          name: 'list_mcp_servers',
+          argumentsDelta: '{}',
+        );
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else {
+        // 第 5 步：硬熔断后强制总结（toolChoice == 'none'）
+        yield const ContentDeltaEvent('基于已有工具结果的最终建议');
+        yield const DoneEvent(finishReason: 'stop');
+      }
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    await container
+        .read(chatControllerProvider.notifier)
+        .sendMessage(text: '帮我检查当前技能与 MCP 配置');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final activeId = container.read(activeConversationIdProvider)!;
+    final msgs = await db.messageDao.getMessagesByConversation(activeId);
+    final assistantMsg = msgs.last;
+    final blocks = decodeMessageBlocks(assistantMsg.blocksJson);
+    final toolCalls = blocks.whereType<ToolCallBlock>().toList();
+
+    // 全程仅展示 2 个真实执行的工具调用（list_skills、list_mcp_servers 各一次），不出现重复卡片
+    expect(toolCalls.length, 2);
+    expect(toolCalls.map((t) => t.toolName).toList(), [
+      'list_skills',
+      'list_mcp_servers',
+    ]);
+    // 跨步复用 "call_0" 被自动改写为唯一 callId
+    expect(toolCalls[0].callId, isNot(toolCalls[1].callId));
+
+    // 第 3 步软拦截应回传 already_executed 紧凑提示；第 5 步硬熔断应下发 toolChoice: 'none'
+    expect(observedToolPayloads[3].last, contains('already_executed'));
+    expect(observedToolChoices.last, 'none');
+
+    // 被拦截/熔断的过渡旁白已回滚，最终正文干净无重复
+    final finalText = blocks.whereType<TextBlock>().map((b) => b.text).join();
+    expect(finalText, '基于已有工具结果的最终建议');
+  });
+
+  test('中转接口省略并行工具 index 且混合重复/新工具时，参数正确归槽且仅执行新工具', () async {
+    var turn = 0;
+    final adapter = _ScriptedAdapter((req, _) async* {
+      if (req.systemPrompt?.contains('对话标题') == true) {
+        yield const ContentDeltaEvent('并行工具测试');
+        yield const DoneEvent(finishReason: 'stop');
+        return;
+      }
+      turn++;
+      if (turn == 1) {
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'c1',
+          name: 'list_skills',
+          argumentsDelta: '{}',
+        );
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else if (turn == 2) {
+        // 模拟省略 index（全为 0）的并行调用：第 1 个为重复的 list_skills，第 2 个为新的 list_mcp_servers（且参数分片到达且不含 id）
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'c2',
+          name: 'list_skills',
+          argumentsDelta: '{',
+        );
+        yield const ToolCallDeltaEvent(index: 0, argumentsDelta: '}');
+        yield const ToolCallDeltaEvent(
+          index: 0,
+          id: 'c3',
+          name: 'list_mcp_servers',
+          argumentsDelta: '{',
+        );
+        yield const ToolCallDeltaEvent(index: 0, argumentsDelta: '}');
+        yield const DoneEvent(finishReason: 'tool_calls');
+      } else {
+        yield const ContentDeltaEvent('全部检查完毕');
+        yield const DoneEvent(finishReason: 'stop');
+      }
+    });
+
+    final container = await createContainer(adapter);
+    addTearDown(container.dispose);
+
+    await container
+        .read(chatControllerProvider.notifier)
+        .sendMessage(text: '并行查一下工具');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    final activeId = container.read(activeConversationIdProvider)!;
+    final msgs = await db.messageDao.getMessagesByConversation(activeId);
+    final blocks = decodeMessageBlocks(msgs.last.blocksJson);
+    final toolCalls = blocks.whereType<ToolCallBlock>().toList();
+
+    // 混合批次中重复的 list_skills 未重复入列 UI，仅展示 2 个唯一工具调用，且参数 JSON 均完整未串台
+    expect(toolCalls.map((t) => t.toolName).toList(), [
+      'list_skills',
+      'list_mcp_servers',
+    ]);
+    expect(toolCalls[0].argumentsJson, '{}');
+    expect(toolCalls[1].argumentsJson, '{}');
+    expect(msgs.last.plainText, contains('全部检查完毕'));
+  });
 }
