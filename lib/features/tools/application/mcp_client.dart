@@ -236,16 +236,21 @@ class McpClientService {
       throw StateError('Stdio MCP 命令不能为空');
     }
 
+    // Windows 下 `npx` / `npm` / `pnpm` 等多为 `.cmd` 批处理脚本，必须开启 runInShell 才能正常拉起
+    final useShell = PlatformUtils.isWindows;
     final process = await Process.start(
       server.command.trim(),
       server.args,
       environment: server.env.isEmpty ? null : server.env,
+      runInShell: useShell,
     );
     final lineController = StreamController<String>();
     final stdoutSub = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(lineController.add, onDone: lineController.close);
+    // 消费 stderr 防止子进程输出缓冲满导致死锁挂起
+    final stderrSub = process.stderr.listen((_) {});
 
     try {
       final initId = _nextId++;
@@ -296,8 +301,18 @@ class McpClientService {
       return _unwrapRpcResult(responseMap);
     } finally {
       await stdoutSub.cancel();
+      await stderrSub.cancel();
       await lineController.close();
-      process.kill();
+      if (useShell) {
+        // Windows 下 runInShell 启动的子进程树需使用 taskkill /T 清理，避免残留 node/python 孤儿进程
+        try {
+          await Process.run('taskkill', ['/F', '/T', '/PID', '${process.pid}']);
+        } catch (_) {
+          process.kill();
+        }
+      } else {
+        process.kill();
+      }
     }
   }
 

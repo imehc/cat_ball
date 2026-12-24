@@ -71,8 +71,11 @@ class DesktopTitleBar extends StatelessWidget {
                 : Center(child: center),
           ),
           ?trailing,
-          if (showWinControls) const _DesktopWindowButtons(),
-          const SizedBox(width: 6),
+          if (showWinControls) ...[
+            if (trailing != null) const SizedBox(width: 6),
+            const _DesktopWindowButtons(),
+          ] else
+            const SizedBox(width: 6),
         ],
       ),
     );
@@ -85,7 +88,10 @@ class DesktopTitleBar extends StatelessWidget {
   }
 }
 
-/// Windows 桌面窗口右上角最小化、最大化、关闭按钮组
+/// Windows 11 原生风格右上角最小化、最大化/还原（支持 Snap Layouts）、关闭按钮组
+///
+/// 实时订阅 `WindowManager` 窗口状态事件，确保通过双击标题栏、`Win+↑` 或拖拽贴边
+/// 最大化/还原时图标状态同步更新。
 class _DesktopWindowButtons extends StatefulWidget {
   const _DesktopWindowButtons();
 
@@ -95,11 +101,27 @@ class _DesktopWindowButtons extends StatefulWidget {
 
 class _DesktopWindowButtonsState extends State<_DesktopWindowButtons> {
   bool _isMaximized = false;
+  ListenerId? _listenerId;
 
   @override
   void initState() {
     super.initState();
     _syncMaximized();
+    try {
+      _listenerId = WindowManager.instance.addListener(_onWindowEvent);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    final id = _listenerId;
+    _listenerId = null;
+    if (id != null) {
+      try {
+        WindowManager.instance.removeListener(id);
+      } catch (_) {}
+    }
+    super.dispose();
   }
 
   Window? _currentWindow() {
@@ -110,101 +132,69 @@ class _DesktopWindowButtonsState extends State<_DesktopWindowButtons> {
     }
   }
 
+  void _onWindowEvent(WindowEvent event) {
+    switch (event) {
+      case WindowMaximizedEvent():
+      case WindowRestoredEvent():
+      case WindowResizedEvent():
+        _syncMaximized();
+      default:
+        break;
+    }
+  }
+
   void _syncMaximized() {
     final window = _currentWindow();
     if (window == null) return;
-    setState(() => _isMaximized = window.isMaximized);
+    final next = window.isMaximized;
+    if (next != _isMaximized && mounted) {
+      setState(() => _isMaximized = next);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = AppTokens.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _WindowControlButton(
-          icon: CupertinoIcons.minus,
-          color: tokens.textSecondary,
-          hoverBackground: tokens.surfaceHover,
-          onTap: () => _currentWindow()?.minimize(),
-        ),
-        _WindowControlButton(
-          icon: _isMaximized
-              ? CupertinoIcons.square_on_square
-              : CupertinoIcons.square,
-          color: tokens.textSecondary,
-          hoverBackground: tokens.surfaceHover,
-          onTap: () {
-            final window = _currentWindow();
-            if (window == null) return;
-            if (window.isMaximized) {
-              window.unmaximize();
-            } else {
-              window.maximize();
-            }
-            _syncMaximized();
-          },
-        ),
-        _WindowControlButton(
-          icon: CupertinoIcons.xmark,
-          color: tokens.textSecondary,
-          hoverBackground: tokens.danger,
-          hoverIconColor: CupertinoColors.white,
-          onTap: () => _currentWindow()?.close(),
-        ),
-      ],
-    );
-  }
-}
-
-class _WindowControlButton extends StatefulWidget {
-  const _WindowControlButton({
-    required this.icon,
-    required this.color,
-    required this.hoverBackground,
-    required this.onTap,
-    this.hoverIconColor,
-  });
-
-  final IconData icon;
-  final Color color;
-  final Color hoverBackground;
-  final Color? hoverIconColor;
-  final VoidCallback onTap;
-
-  @override
-  State<_WindowControlButton> createState() => _WindowControlButtonState();
-}
-
-class _WindowControlButtonState extends State<_WindowControlButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          width: 34,
-          height: 30,
-          margin: const EdgeInsets.symmetric(horizontal: 1),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? widget.hoverBackground
-                : CupertinoColors.transparent,
-            borderRadius: BorderRadius.circular(6),
+    final brightness = AppTokens.of(context).brightness;
+    return SizedBox(
+      height: AppBreakpoints.desktopTitleBarHeight,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WindowCaptionButton.minimize(
+            brightness: brightness,
+            onPressed: () {
+              final window = _currentWindow();
+              if (window == null) return;
+              if (window.isMinimized) {
+                window.restore();
+              } else {
+                window.minimize();
+              }
+            },
           ),
-          alignment: Alignment.center,
-          child: Icon(
-            widget.icon,
-            size: 14,
-            color: _hovered
-                ? (widget.hoverIconColor ?? widget.color)
-                : widget.color,
+          MaximizeButtonArea(
+            child: _isMaximized
+                ? WindowCaptionButton.unmaximize(
+                    brightness: brightness,
+                    onPressed: () {
+                      _currentWindow()?.unmaximize();
+                      _syncMaximized();
+                    },
+                  )
+                : WindowCaptionButton.maximize(
+                    brightness: brightness,
+                    onPressed: () {
+                      _currentWindow()?.maximize();
+                      _syncMaximized();
+                    },
+                  ),
           ),
-        ),
+          WindowCaptionButton.close(
+            brightness: brightness,
+            onPressed: () => _currentWindow()?.close(),
+          ),
+        ],
       ),
     );
   }

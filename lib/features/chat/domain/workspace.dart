@@ -47,14 +47,30 @@ class ChatWorkspace {
     for (final dir in directoryPaths) formatDisplayDirectory(dir),
   ];
 
-  /// 格式化单个路径用于 UI 紧凑展示
-  static String formatDisplayDirectory(String raw) {
+  /// 格式化单个路径用于 UI 紧凑展示（macOS / Linux / Windows 均自动将用户主目录折叠为 `~`）
+  static String formatDisplayDirectory(String raw, {String? homeOverride}) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     try {
-      final home = Platform.environment['HOME'];
-      if (home != null && home.isNotEmpty && trimmed.startsWith(home)) {
-        return '~${trimmed.substring(home.length)}';
+      final rawHome =
+          homeOverride ??
+          Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'];
+      if (rawHome != null && rawHome.trim().isNotEmpty) {
+        final home = rawHome.trim().replaceAll(RegExp(r'[/\\]+$'), '');
+        if (home.isNotEmpty) {
+          final isWinPath =
+              home.contains(r'\') || RegExp(r'^[A-Za-z]:').hasMatch(home);
+          final matches = isWinPath
+              ? trimmed.toLowerCase().startsWith(home.toLowerCase())
+              : trimmed.startsWith(home);
+          if (matches &&
+              (trimmed.length == home.length ||
+                  trimmed[home.length] == '/' ||
+                  trimmed[home.length] == r'\')) {
+            return '~${trimmed.substring(home.length)}';
+          }
+        }
       }
     } catch (_) {}
     return trimmed;

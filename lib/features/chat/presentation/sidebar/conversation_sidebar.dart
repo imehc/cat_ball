@@ -26,7 +26,7 @@ Future<void> revealFolderInFileManager(String directoryPath) async {
     if (PlatformUtils.isMacOS) {
       await Process.run('open', [trimmed]);
     } else if (PlatformUtils.isWindows) {
-      await Process.run('explorer', [trimmed]);
+      await Process.run('explorer', [trimmed.replaceAll('/', r'\')]);
     } else if (PlatformUtils.isLinux) {
       await Process.run('xdg-open', [trimmed]);
     }
@@ -181,8 +181,8 @@ class ConversationSidebar extends HookConsumerWidget {
                 ],
               ),
             )
-          else if (PlatformUtils.isMacOS)
-            // 桌面窄屏抽屉形态下同样预留 macOS 红绿灯安全区并支持拖拽移动窗口
+          else if (PlatformUtils.isMacOS || PlatformUtils.isWindows)
+            // 桌面窄屏抽屉形态下同样预留顶栏拖拽区（macOS 红绿灯安全区 / Windows 无边框标题栏）
             SizedBox(
               height: AppBreakpoints.desktopTitleBarHeight,
               child: DragToMoveArea(

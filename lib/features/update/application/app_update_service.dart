@@ -207,7 +207,7 @@ class AppUpdateService {
         // 退出当前进程，避免安装程序覆盖可执行文件时因文件占用失败
         exit(0);
       }
-      await Process.run('explorer', ['/select,', filePath]);
+      await Process.run('explorer', ['/select,${filePath.replaceAll('/', r'\')}']);
       return;
     }
 

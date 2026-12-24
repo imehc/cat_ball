@@ -1342,7 +1342,9 @@ class BuiltinAgentToolsService {
             if (totalEntries >= maxEntriesTotal) break;
             final name = p.basename(entity.path);
             if (entity is Directory && _ignoredDirs.contains(name)) continue;
-            final relPath = p.relative(entity.path, from: root);
+            final relPath = p
+                .relative(entity.path, from: root)
+                .replaceAll(r'\', '/');
             if (entity is Directory) {
               entries.add('$relPath/');
               totalEntries++;
@@ -1412,7 +1414,9 @@ class BuiltinAgentToolsService {
         if (entries.length >= maxEntries) break;
         final name = p.basename(entity.path);
         if (entity is Directory && _ignoredDirs.contains(name)) continue;
-        final relPath = p.relative(entity.path, from: canonicalRoot);
+        final relPath = p
+            .relative(entity.path, from: canonicalRoot)
+            .replaceAll(r'\', '/');
         if (entity is Directory) {
           entries.add('$relPath/');
           if (item.depth < maxDepth) {
@@ -1577,7 +1581,9 @@ class BuiltinAgentToolsService {
             queue.add(entity);
           } else if (entity is File) {
             scannedFiles++;
-            final relFile = p.relative(entity.path, from: target.matchedRoot);
+            final relFile = p
+                .relative(entity.path, from: target.matchedRoot)
+                .replaceAll(r'\', '/');
             if (relFile.toLowerCase().contains(lowerQuery) &&
                 fileNameHits.length < 30) {
               fileNameHits.add(

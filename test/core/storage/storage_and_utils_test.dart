@@ -1,12 +1,14 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cat_ball/app/theme/app_theme.dart';
 import 'package:cat_ball/core/logging/app_logger.dart';
 import 'package:cat_ball/core/storage/attachment_storage.dart';
 import 'package:cat_ball/core/storage/preferences_storage.dart';
 import 'package:cat_ball/core/utils/semver_utils.dart';
 import 'package:cat_ball/core/utils/text_utils.dart';
 import 'package:cat_ball/features/chat/domain/message_block.dart';
+import 'package:cat_ball/features/chat/domain/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -157,6 +159,43 @@ void main() {
       expect(storage.localeCode, 'zh');
       await storage.setLocaleCode(null);
       expect(storage.localeCode, isNull);
+    });
+  });
+
+  group('桌面跨平台路径与字体适配', () {
+    test('ChatWorkspace.formatDisplayDirectory 兼容 macOS/Linux HOME 与 Windows USERPROFILE', () {
+      expect(
+        ChatWorkspace.formatDisplayDirectory(
+          '/Users/alice/projects/gomao',
+          homeOverride: '/Users/alice',
+        ),
+        '~/projects/gomao',
+      );
+      // 防止前缀相近的其他用户名被错误折叠
+      expect(
+        ChatWorkspace.formatDisplayDirectory(
+          '/Users/alice2/projects/gomao',
+          homeOverride: '/Users/alice',
+        ),
+        '/Users/alice2/projects/gomao',
+      );
+      // Windows 路径大小写不敏感匹配与边界检查
+      expect(
+        ChatWorkspace.formatDisplayDirectory(
+          r'c:\Users\Alice\Code\gomao',
+          homeOverride: r'C:\Users\alice\',
+        ),
+        r'~\Code\gomao',
+      );
+      expect(
+        ChatWorkspace.formatDisplayDirectory(
+          r'C:\Users\AliceBackup\Code',
+          homeOverride: r'C:\Users\Alice',
+        ),
+        r'C:\Users\AliceBackup\Code',
+      );
+      expect(AppTheme.monoFontFamily, isNotEmpty);
+      expect(AppTheme.monoFontFamilyFallback, isNotEmpty);
     });
   });
 }

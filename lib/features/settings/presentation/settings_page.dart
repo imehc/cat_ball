@@ -73,6 +73,14 @@ class SettingsPage extends HookConsumerWidget {
                   children: [
                     DesktopTitleBar(
                       reserveMacTrafficLightSpace: true,
+                      leading: context.canPop()
+                          ? DesktopIconButton(
+                              icon: CupertinoIcons.back,
+                              iconSize: 16,
+                              semanticLabel: context.l10n.close,
+                              onTap: () => context.pop(),
+                            )
+                          : null,
                       center: Text(
                         context.l10n.settingsTitle,
                         style: TextStyle(
@@ -81,14 +89,6 @@ class SettingsPage extends HookConsumerWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      trailing: context.canPop()
-                          ? DesktopIconButton(
-                              icon: CupertinoIcons.xmark,
-                              iconSize: 15,
-                              semanticLabel: context.l10n.close,
-                              onTap: () => context.pop(),
-                            )
-                          : null,
                     ),
                     Expanded(
                       child: _DesktopSettingsBody(

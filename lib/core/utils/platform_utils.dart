@@ -43,31 +43,59 @@ class PlatformUtils {
   /// 是否为 Apple 生态平台（影响快捷键主修饰键：Cmd vs Ctrl）
   static bool get isApple => isMacOS || isIOS;
 
+  /// 桌面端默认初始窗口尺寸（与 Windows/Linux 原生 Runner 保持一致，避免启动缩放跳变）
+  static const Size desktopInitialWindowSize = Size(1180, 760);
+
+  /// 桌面端最小窗口尺寸约束
+  static const Size desktopMinimumWindowSize = Size(720, 520);
+
   /// 初始化桌面端窗口配置（标题、最小尺寸、隐藏系统默认标题栏以支持原生融合顶栏）
   ///
   /// 基于 `window_manager 0.7+` 的同步 FFI `WindowManager` API 实现，
   /// macOS / Windows 隐藏原生标题栏并由 Flutter 绘制自定义拖拽区，
-  /// Linux 保留系统标题栏以兼容 GNOME/KDE/平铺窗口管理器。
+  /// Linux 保留系统标题栏以兼容 GNOME/KDE/平铺窗口管理器；
+  /// 各原生属性独立容错，避免 Linux Wayland 不支持 `center()` 等接口时中断后续 `show()`/`focus()`。
   static Future<void> initDesktopWindow() async {
     if (!isDesktop) return;
+    void safeNative(String step, void Function() action) {
+      try {
+        action();
+      } catch (error) {
+        AppLogger.debug('桌面窗口初始化步骤 [$step] 已忽略: $error');
+      }
+    }
+
     try {
-      final window = WindowManager.instance.getCurrent();
-      if (window == null) return;
-      window.title = 'Gomao';
-      window.minimumSize = const Size(720, 520).toNative();
-      window.setSize(const Size(1180, 760).toNative(), false);
       if (isMacOS) {
         // 非 Mac App Store 分发（关闭 App Sandbox）下跳过 file_picker 的沙盒 entitlement 校验
         await FilePicker.skipEntitlementsChecks();
-        // window_manager 0.7+ 中 TitleBarStyle.hidden 默认会一并隐藏红绿灯，需显式恢复窗口控制按钮
-        window.titleBarStyle = TitleBarStyle.hidden;
-        window.isWindowControlButtonsVisible = true;
-      } else if (isWindows) {
-        window.titleBarStyle = TitleBarStyle.hidden;
       }
-      window.center();
-      window.show();
-      window.focus();
+      final window = WindowManager.instance.getCurrent();
+      if (window == null) return;
+      safeNative('title', () => window.title = 'Gomao');
+      safeNative(
+        'minimumSize',
+        () => window.minimumSize = desktopMinimumWindowSize.toNative(),
+      );
+      safeNative(
+        'size',
+        () => window.setSize(desktopInitialWindowSize.toNative(), false),
+      );
+      if (isMacOS) {
+        // window_manager 0.7+ 中 TitleBarStyle.hidden 默认会一并隐藏红绿灯，需显式恢复窗口控制按钮
+        safeNative('titleBarStyle', () {
+          window.titleBarStyle = TitleBarStyle.hidden;
+          window.isWindowControlButtonsVisible = true;
+        });
+      } else if (isWindows) {
+        safeNative(
+          'titleBarStyle',
+          () => window.titleBarStyle = TitleBarStyle.hidden,
+        );
+      }
+      safeNative('center', window.center);
+      safeNative('show', window.show);
+      safeNative('focus', window.focus);
     } catch (error, stackTrace) {
       AppLogger.warning('初始化桌面窗口失败，已回退默认窗口配置', error, stackTrace);
     }

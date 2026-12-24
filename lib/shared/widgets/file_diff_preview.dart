@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:path/path.dart' as p;
 
+import '../../app/theme/app_theme.dart';
 import '../../app/theme/app_tokens.dart';
 import '../extensions/context_extensions.dart';
 import 'gomao_toast.dart';
@@ -1450,7 +1451,8 @@ class FileDiffPreviewCard extends HookWidget {
     final baseStyle = TextStyle(
       color: isDark ? const Color(0xFFE5E7EB) : const Color(0xFF1F2937),
       fontSize: 12,
-      fontFamily: 'monospace',
+      fontFamily: AppTheme.monoFontFamily,
+      fontFamilyFallback: AppTheme.monoFontFamilyFallback,
       height: 1.48,
     );
 
@@ -1467,7 +1469,8 @@ class FileDiffPreviewCard extends HookWidget {
     final lineNoStyle = TextStyle(
       color: gutterFg,
       fontSize: 11,
-      fontFamily: 'monospace',
+      fontFamily: AppTheme.monoFontFamily,
+      fontFamilyFallback: AppTheme.monoFontFamilyFallback,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 

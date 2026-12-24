@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/theme/app_theme.dart';
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/file_diff_preview.dart';
@@ -112,7 +113,8 @@ class _GomaoMarkdownBodyState extends State<GomaoMarkdownBody> {
         ),
         CodeConfig(
           style: TextStyle(
-            fontFamily: 'monospace',
+            fontFamily: AppTheme.monoFontFamily,
+            fontFamilyFallback: AppTheme.monoFontFamilyFallback,
             fontSize: widget.compact ? 12.5 : 13.5,
             color: tokens.textPrimary,
             backgroundColor: tokens.surfaceSecondary,
@@ -129,7 +131,8 @@ class _GomaoMarkdownBodyState extends State<GomaoMarkdownBody> {
           ),
           padding: const EdgeInsets.all(12),
           textStyle: TextStyle(
-            fontFamily: 'monospace',
+            fontFamily: AppTheme.monoFontFamily,
+            fontFamilyFallback: AppTheme.monoFontFamilyFallback,
             fontSize: widget.compact ? 12.5 : 13.2,
             height: 1.5,
             color: tokens.textPrimary,

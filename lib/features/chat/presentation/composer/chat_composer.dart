@@ -1392,6 +1392,11 @@ class ChatComposer extends HookConsumerWidget {
       if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
         return KeyEventResult.ignored;
       }
+      // 保护 Windows / Linux 中文输入法（IME）候选组合态：组合选词期间不拦截回车、方向键、Tab 或 Esc，避免误发半截拼音
+      final composing = controller.value.composing;
+      if (composing.isValid && !composing.isCollapsed) {
+        return KeyEventResult.ignored;
+      }
 
       // `/` 或 `@` 快捷面板展开时，优先响应上下键、Enter/Tab 确认与 Esc 关闭
       if (activeTrigger.value != null) {

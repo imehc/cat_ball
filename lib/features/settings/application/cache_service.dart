@@ -200,7 +200,7 @@ class CacheService {
     if (PlatformUtils.isMacOS) {
       await Process.run('open', [dir.path]);
     } else if (PlatformUtils.isWindows) {
-      await Process.run('explorer', [dir.path]);
+      await Process.run('explorer', [dir.path.replaceAll('/', r'\')]);
     } else if (PlatformUtils.isLinux) {
       await Process.run('xdg-open', [dir.path]);
     }
