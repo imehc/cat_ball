@@ -77,7 +77,7 @@ enum LlmProtocolType {
 
 /// 深度思考 / 推理强度档位
 enum ThinkingEffort {
-  /// 关闭深度思考
+  /// 跟随模型默认行为（不覆写服务端默认思考配置；底层存储值保留 `off` 以兼容旧库）
   off('off'),
 
   /// 轻量思考（更快响应，较低推理预算）

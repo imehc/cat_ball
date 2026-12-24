@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../app/theme/app_breakpoints.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/app_tokens.dart';
+import '../../../core/utils/platform_utils.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/desktop_popup_menu.dart';
 import '../../../shared/widgets/desktop_title_bar.dart';
@@ -556,17 +557,19 @@ class _GeneralSettingsPanel extends HookConsumerWidget {
           title: l10n.inputBehaviorTitle,
           child: Column(
             children: [
-              _SwitchRow(
-                title: l10n.sendWithEnterTitle,
-                subtitle: l10n.sendWithEnterSubtitle,
-                value: settings.sendWithEnter,
-                onChanged: notifier.setSendWithEnter,
-              ),
-              Container(
-                height: 0.6,
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                color: tokens.borderSubtle,
-              ),
+              if (!PlatformUtils.isMobile) ...[
+                _SwitchRow(
+                  title: l10n.sendWithEnterTitle,
+                  subtitle: l10n.sendWithEnterSubtitle,
+                  value: settings.sendWithEnter,
+                  onChanged: notifier.setSendWithEnter,
+                ),
+                Container(
+                  height: 0.6,
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  color: tokens.borderSubtle,
+                ),
+              ],
               _SwitchRow(
                 title: l10n.autoCollapseThinkingTitle,
                 subtitle: l10n.autoCollapseThinkingSubtitle,

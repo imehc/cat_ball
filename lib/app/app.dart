@@ -49,7 +49,11 @@ class GomaoApp extends HookConsumerWidget {
       tokens: tokens,
       child: CupertinoApp.router(
         debugShowCheckedModeBanner: false,
-        title: 'Gomao',
+        onGenerateTitle: (ctx) {
+          final appName = AppLocalizations.of(ctx)?.appName ?? 'Gomao';
+          PlatformUtils.setDesktopWindowTitle(appName);
+          return appName;
+        },
         theme: theme,
         locale: settings.locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,

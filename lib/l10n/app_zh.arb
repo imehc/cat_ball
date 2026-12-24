@@ -131,7 +131,7 @@
   "thinkingCompleted": "已思考 · {duration}",
   "thinkingLabel": "思考",
   "thinkingEffortLabel": "思考强度",
-  "thinkingEffortOff": "关闭",
+  "thinkingEffortOff": "默认",
   "thinkingEffortLow": "轻度",
   "thinkingEffortMedium": "均衡",
   "thinkingEffortHigh": "深度",

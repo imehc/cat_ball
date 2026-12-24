@@ -72,7 +72,6 @@ class PlatformUtils {
       }
       final window = WindowManager.instance.getCurrent();
       if (window == null) return;
-      safeNative('title', () => window.title = 'Gomao');
       safeNative(
         'minimumSize',
         () => window.minimumSize = desktopMinimumWindowSize.toNative(),
@@ -99,6 +98,17 @@ class PlatformUtils {
     } catch (error, stackTrace) {
       AppLogger.warning('初始化桌面窗口失败，已回退默认窗口配置', error, stackTrace);
     }
+  }
+
+  /// 动态同步桌面端窗口标题（随应用内语言设置切换「戈矛 / Gomao」）
+  static void setDesktopWindowTitle(String title) {
+    if (!isDesktop) return;
+    try {
+      final window = WindowManager.instance.getCurrent();
+      if (window != null && window.title != title) {
+        window.title = title;
+      }
+    } catch (_) {}
   }
 
   /// 初始化移动端 Edge-to-Edge 系统状态栏与导航栏

@@ -131,7 +131,7 @@
   "thinkingCompleted": "Thought for {duration}",
   "thinkingLabel": "Thinking",
   "thinkingEffortLabel": "Thinking Effort",
-  "thinkingEffortOff": "Off",
+  "thinkingEffortOff": "Default",
   "thinkingEffortLow": "Low",
   "thinkingEffortMedium": "Medium",
   "thinkingEffortHigh": "High",

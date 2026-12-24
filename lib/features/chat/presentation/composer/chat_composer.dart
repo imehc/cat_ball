@@ -1588,6 +1588,9 @@ class ChatComposer extends HookConsumerWidget {
       AgentPermissionMode.fullAccess => l10n.permissionFullTitle,
     };
 
+    final isCompact = context.isCompactLayout;
+    final isMobileCompact = !PlatformUtils.isDesktop && isCompact;
+
     final inlineChips = <Widget>[
       if (currentParams.responseMode == ChatResponseMode.answerOnly)
         _ActiveStateChip(
@@ -1619,14 +1622,15 @@ class ChatComposer extends HookConsumerWidget {
             saveParams(currentParams.copyWith(activeSkillIds: next));
           },
         ),
-      for (final att in pendingAttachments)
-        DraftAttachmentPill(
-          key: ValueKey('inline_att_${att.id}'),
-          attachment: att,
-          onRemove: () {
-            ref.read(pendingAttachmentsProvider.notifier).removeById(att.id);
-          },
-        ),
+      if (!isMobileCompact)
+        for (final att in pendingAttachments)
+          DraftAttachmentPill(
+            key: ValueKey('inline_att_${att.id}'),
+            attachment: att,
+            onRemove: () {
+              ref.read(pendingAttachmentsProvider.notifier).removeById(att.id);
+            },
+          ),
     ];
 
     final folderChipLabel = activeWorkspace != null
@@ -1645,8 +1649,6 @@ class ChatComposer extends HookConsumerWidget {
               : l10n.workspaceFolderHint)
         : l10n.workspacesTitle;
 
-    final isCompact = context.isCompactLayout;
-    final isMobileCompact = !PlatformUtils.isDesktop && isCompact;
     final placeChipsAboveInput = isCompact
         ? inlineChips.isNotEmpty
         : inlineChips.length > 2;
@@ -1690,7 +1692,19 @@ class ChatComposer extends HookConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 文本输入区（桌面端 <= 2 个标签保持与输入光标同行；移动端只要有标签就独立置于上方保证输入区满宽）
+              // 移动端专属：横向可滚动缩略图/文档卡片条（点击大图可多图翻页、缩放、下拉关闭与移除）
+              if (isMobileCompact && pendingAttachments.isNotEmpty) ...[
+                MobileDraftAttachmentStrip(
+                  attachments: pendingAttachments,
+                  onRemove: (id) {
+                    ref
+                        .read(pendingAttachmentsProvider.notifier)
+                        .removeById(id);
+                  },
+                ),
+                const SizedBox(height: 6),
+              ],
+              // 文本输入区（桌面端 <= 2 个标签保持与输入光标同行；移动端只要有模式/技能标签就独立置于上方保证输入区满宽）
               if (placeChipsAboveInput) ...[
                 Wrap(spacing: 6, runSpacing: 6, children: inlineChips),
                 const SizedBox(height: 6),
