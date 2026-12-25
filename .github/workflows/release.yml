@@ -49,34 +49,41 @@ jobs:
           else
             echo "ANDROID_KEYSTORE_BASE64 not set; falling back to debug signing."
           fi
-      - name: Build release APK (arm64 + universal)
+      - name: Build release APK (arm64-v8a only)
         run: |
-          flutter build apk --release --split-per-abi
-          flutter build apk --release
+          flutter build apk --release --target-platform android-arm64
           mkdir -p release-assets
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release-assets/gomao-android-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-release.apk release-assets/gomao-android-universal.apk
+          cp build/app/outputs/flutter-apk/app-release.apk release-assets/gomao-android-arm64-v8a.apk
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
           path: release-assets/*
 
   build-macos:
-    name: Build macOS DMG
+    name: Build macOS DMG (arm64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-flutter
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-      - name: Build macOS app & package DMG
+      - name: Build macOS app (arm64 only) & package DMG
         run: |
           flutter build macos --release
           mkdir -p release-assets dmg_stage
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)
           cp -R "$APP_PATH" dmg_stage/Gomao.app
+          # 剥离预编译框架（如 FlutterMacOS.framework）中多余的 x86_64 架构分片，仅保留 arm64
+          find dmg_stage/Gomao.app -type f | while read -r bin; do
+            if file "$bin" | grep -q "Mach-O universal binary"; then
+              if lipo -info "$bin" 2>/dev/null | grep -q "arm64"; then
+                lipo -thin arm64 "$bin" -output "${bin}.arm64" && mv "${bin}.arm64" "$bin"
+              fi
+            fi
+          done
+          codesign --force --deep --sign - dmg_stage/Gomao.app
           ln -s /Applications dmg_stage/Applications
-          hdiutil create -volname "Gomao" -srcfolder dmg_stage -ov -format UDZO release-assets/gomao-macos-universal.dmg
+          hdiutil create -volname "Gomao" -srcfolder dmg_stage -ov -format UDZO release-assets/gomao-macos-arm64.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos
