@@ -52,8 +52,8 @@
 - Linux 构建需安装系统依赖：
   ```bash
   sudo apt-get install -y clang cmake ninja-build pkg-config \
-    libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev \
-    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+    libgtk-3-dev libx11-dev libxi-dev liblzma-dev libsecret-1-dev \
+    libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
   ```
 
 ## 快速开始
