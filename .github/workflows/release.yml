@@ -181,8 +181,15 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" artifacts/* \
-            --title "Gomao $TAG_NAME" \
-            --generate-notes
+          if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" artifacts/* --repo "$GH_REPO" --clobber
+          else
+            gh release create "$TAG_NAME" artifacts/* \
+              --repo "$GH_REPO" \
+              --target "${{ github.sha }}" \
+              --title "Gomao $TAG_NAME" \
+              --generate-notes
+          fi
