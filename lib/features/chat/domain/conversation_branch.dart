@@ -41,7 +41,9 @@ class ConversationBranchState {
       final msg = allMessages[i];
       if (parentOf.containsKey(msg.id)) {
         final p = parentOf[msg.id];
-        nextParentOf[msg.id] = (p != null && existingIds.contains(p)) ? p : null;
+        nextParentOf[msg.id] = (p != null && existingIds.contains(p))
+            ? p
+            : null;
       } else {
         nextParentOf[msg.id] = i == 0 ? null : allMessages[i - 1].id;
       }
@@ -66,7 +68,9 @@ class ConversationBranchState {
     required String parentKey,
     required String targetMessageId,
   }) {
-    return copyWith(selectedChild: {...selectedChild, parentKey: targetMessageId});
+    return copyWith(
+      selectedChild: {...selectedChild, parentKey: targetMessageId},
+    );
   }
 
   /// 删除消息后修复树中悬空引用（将被删节点的子消息挂回其原父节点）
@@ -143,8 +147,7 @@ class BranchMessageNode {
 
   String? get previousSiblingId =>
       canGoPrevious ? siblings[siblingIndex - 1].id : null;
-  String? get nextSiblingId =>
-      canGoNext ? siblings[siblingIndex + 1].id : null;
+  String? get nextSiblingId => canGoNext ? siblings[siblingIndex + 1].id : null;
 }
 
 /// 会话分支树解析工具

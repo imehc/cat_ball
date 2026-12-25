@@ -144,10 +144,7 @@ class OllamaAdapter extends LlmProtocolAdapter {
         '${config.normalizedBaseUrl}/api/chat',
         data: buildRequestBody(request),
         options: Options(
-          headers: {
-            'Cache-Control': 'no-cache',
-            ..._buildHeaders(config),
-          },
+          headers: {'Cache-Control': 'no-cache', ..._buildHeaders(config)},
           responseType: ResponseType.stream,
         ),
         cancelToken: cancelToken,

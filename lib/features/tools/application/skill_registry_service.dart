@@ -37,7 +37,8 @@ class RegistrySkillItem {
       id: (json['id'] as String? ?? '').trim(),
       source: (json['source'] as String? ?? '').trim(),
       skillId: (json['skillId'] as String? ?? '').trim(),
-      name: (json['name'] as String? ?? json['skillId'] as String? ?? '').trim(),
+      name: (json['name'] as String? ?? json['skillId'] as String? ?? '')
+          .trim(),
       installs: (json['installs'] as num?)?.toInt() ?? 0,
     );
   }
@@ -253,8 +254,7 @@ class SkillRegistryService {
         final path = node['path'] as String? ?? '';
         final lower = path.toLowerCase();
         if (!lower.endsWith('skill.md')) continue;
-        if (lower.endsWith(targetSuffix) ||
-            lower == '$lowerSkillId/skill.md') {
+        if (lower.endsWith(targetSuffix) || lower == '$lowerSkillId/skill.md') {
           return path;
         }
         fallbackMatch ??= path;

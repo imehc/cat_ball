@@ -83,15 +83,16 @@ void main() => print('Gomao');
     expect(find.text('复制'), findsOneWidget);
   });
 
-  testWidgets('MessageListView 流式输出期间用户轻微向上滚动即解除锁底，不会被新内容拽回底部', (
-    tester,
-  ) async {
+  testWidgets('MessageListView 流式输出期间用户轻微向上滚动即解除锁底，不会被新内容拽回底部', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final db = AppDatabase.inMemory();
     addTearDown(db.close);
 
-    final longLines = List.generate(40, (i) => '第 ${i + 1} 行历史内容，用于撑满可视高度').join('\n\n');
+    final longLines = List.generate(
+      40,
+      (i) => '第 ${i + 1} 行历史内容，用于撑满可视高度',
+    ).join('\n\n');
     final initialStream = StreamingMessageState(
       conversationId: 'conv-scroll',
       messageId: 'm-stream',
@@ -149,17 +150,15 @@ void main() => print('Gomao');
     // 模拟桌面端触控板/滚轮仅向上轻滚 40px（以前 <= 96px 会被 nearBottom 强行吸回底部）
     final center = tester.getCenter(find.byType(MessageListView));
     tester.binding.handlePointerEvent(
-      PointerScrollEvent(
-        position: center,
-        scrollDelta: const Offset(0, -40),
-      ),
+      PointerScrollEvent(position: center, scrollDelta: const Offset(0, -40)),
     );
     await tester.pump();
     final offsetAfterUserScrollUp = controller.offset;
     expect(offsetAfterUserScrollUp, lessThan(bottomBeforeScroll));
 
     // 模拟流式继续追加大段新内容，视图应停留在用户阅读位置，不得再被拽回底部
-    final grownText = '$longLines\n\n${List.generate(15, (i) => '新增流式段落 $i').join('\n\n')}';
+    final grownText =
+        '$longLines\n\n${List.generate(15, (i) => '新增流式段落 $i').join('\n\n')}';
     await tester.pumpWidget(
       buildView(
         initialStream.copyWith(
@@ -172,7 +171,10 @@ void main() => print('Gomao');
     await tester.pump();
 
     expect(controller.offset, closeTo(offsetAfterUserScrollUp, 2.0));
-    expect(controller.offset, lessThan(controller.position.maxScrollExtent - 100));
+    expect(
+      controller.offset,
+      lessThan(controller.position.maxScrollExtent - 100),
+    );
 
     // 点击悬浮“回到底部”按钮：滚回底部后，若后续继续有新流式输出，应恢复自动持续跟随到底部
     final backToBottomBtn = find.text('回到底部');
@@ -181,7 +183,10 @@ void main() => print('Gomao');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
-    expect(controller.offset, closeTo(controller.position.maxScrollExtent, 2.0));
+    expect(
+      controller.offset,
+      closeTo(controller.position.maxScrollExtent, 2.0),
+    );
 
     final moreText =
         '$grownText\n\n${List.generate(12, (i) => '点击回到底部后的最新流式输出 $i').join('\n\n')}';
@@ -203,32 +208,32 @@ void main() => print('Gomao');
     );
   });
 
-  testWidgets('LineDiffEngine 与 FileDiffPreviewCard 支持行内词元高亮与 Markdown diff 块渲染', (
-    tester,
-  ) async {
-    // 1. 验证行内词元对比精准标出 notification.metrics. 的删除片段
-    final diff = LineDiffEngine.compute(
-      'if (grew &&\n    notification.metrics.pixels < maxExtent - 0.5) {\n  scroll();\n}',
-      'if (grew &&\n    pixels < maxExtent - 0.5) {\n  scroll();\n}',
-    );
-    final removedLine = diff.hunks.single.lines.firstWhere(
-      (l) => l.kind == DiffLineKind.removed,
-    );
-    final addedLine = diff.hunks.single.lines.firstWhere(
-      (l) => l.kind == DiffLineKind.added,
-    );
-    expect(removedLine.inlineSegments, isNotEmpty);
-    expect(
-      removedLine.inlineSegments
-          .where((s) => s.emphasized)
-          .map((s) => s.text)
-          .join(),
-      contains('notification.metrics.'),
-    );
-    expect(addedLine.inlineSegments, isNotEmpty);
+  testWidgets(
+    'LineDiffEngine 与 FileDiffPreviewCard 支持行内词元高亮与 Markdown diff 块渲染',
+    (tester) async {
+      // 1. 验证行内词元对比精准标出 notification.metrics. 的删除片段
+      final diff = LineDiffEngine.compute(
+        'if (grew &&\n    notification.metrics.pixels < maxExtent - 0.5) {\n  scroll();\n}',
+        'if (grew &&\n    pixels < maxExtent - 0.5) {\n  scroll();\n}',
+      );
+      final removedLine = diff.hunks.single.lines.firstWhere(
+        (l) => l.kind == DiffLineKind.removed,
+      );
+      final addedLine = diff.hunks.single.lines.firstWhere(
+        (l) => l.kind == DiffLineKind.added,
+      );
+      expect(removedLine.inlineSegments, isNotEmpty);
+      expect(
+        removedLine.inlineSegments
+            .where((s) => s.emphasized)
+            .map((s) => s.text)
+            .join(),
+        contains('notification.metrics.'),
+      );
+      expect(addedLine.inlineSegments, isNotEmpty);
 
-    // 2. 验证 Markdown ```diff 代码块自动升级为 UnifiedDiffCodeView + 统计徽标
-    const mdDiff = '''
+      // 2. 验证 Markdown ```diff 代码块自动升级为 UnifiedDiffCodeView + 统计徽标
+      const mdDiff = '''
 ```diff
 @@ -454,3 +454,4 @@
  if (grew &&
@@ -237,13 +242,16 @@ void main() => print('Gomao');
 +  final shouldShow = true;
 ```
 ''';
-    await tester.pumpWidget(wrapWidget(const GomaoMarkdownBody(data: mdDiff)));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        wrapWidget(const GomaoMarkdownBody(data: mdDiff)),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byType(UnifiedDiffCodeView), findsOneWidget);
-    expect(find.text('+2'), findsOneWidget);
-    expect(find.text('-1'), findsOneWidget);
-  });
+      expect(find.byType(UnifiedDiffCodeView), findsOneWidget);
+      expect(find.text('+2'), findsOneWidget);
+      expect(find.text('-1'), findsOneWidget);
+    },
+  );
 
   test('LineDiffEngine Patience+Myers 大文件与重复行精确差分（不退化为旧全删+新全增）', () {
     // 1. 600 行大文档（600*602 = 361,200 > 旧版 250,000 阈值），仅修改第 8 行与第 590 行并插入 2 行
@@ -418,7 +426,8 @@ void main() => print('Gomao');
     // 验证 Markdown 内渲染 HTML 与 Mermaid 代码块时均出现「预览」按钮，且 Base64 内联图片可正常渲染
     const tinyPngB64 =
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-    const md = '''
+    const md =
+        '''
 ![像素点](data:image/png;base64,$tinyPngB64)
 
 ```html

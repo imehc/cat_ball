@@ -60,9 +60,7 @@ Future<ModelConfigEntity?> showModelPickerSheet({
           ? (spaceAbove >= 160 || spaceAbove >= spaceBelow)
           : (spaceBelow < 260 && spaceAbove > spaceBelow);
 
-      var left = alignRight
-          ? anchorRect.right - menuWidth
-          : anchorRect.left;
+      var left = alignRight ? anchorRect.right - menuWidth : anchorRect.left;
       left = left.clamp(
         12.0,
         (screenSize.width - menuWidth - 12.0).clamp(12.0, screenSize.width),
@@ -1489,10 +1487,7 @@ class _ModelPickerRowState extends State<_ModelPickerRow> {
           ),
           child: Row(
             children: [
-              ModelBrandIcon(
-                modelId: widget.model.modelId,
-                size: 15,
-              ),
+              ModelBrandIcon(modelId: widget.model.modelId, size: 15),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(

@@ -99,9 +99,7 @@ void main() {
     await unmountAndDrain(tester);
   });
 
-  testWidgets('360px 窄屏手机下输入框含 MCP/联网/长模型名无溢出，且支持左边缘右滑拉出抽屉', (
-    tester,
-  ) async {
+  testWidgets('360px 窄屏手机下输入框含 MCP/联网/长模型名无溢出，且支持左边缘右滑拉出抽屉', (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);

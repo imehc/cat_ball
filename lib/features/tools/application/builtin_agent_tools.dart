@@ -146,7 +146,8 @@ class BuiltinAgentToolsService {
           'properties': {
             'name': {
               'type': 'string',
-              'description': 'Short kebab-case or clear name, e.g. code-review.',
+              'description':
+                  'Short kebab-case or clear name, e.g. code-review.',
             },
             'description': {
               'type': 'string',
@@ -180,11 +181,9 @@ class BuiltinAgentToolsService {
       ),
       const LlmToolDefinition(
         name: toolListSkills,
-        description: 'List all installed Skills with their names and descriptions.',
-        parametersSchema: {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-        },
+        description:
+            'List all installed Skills with their names and descriptions.',
+        parametersSchema: {'type': 'object', 'properties': <String, dynamic>{}},
       ),
       const LlmToolDefinition(
         name: toolSearchSkillsSh,
@@ -195,7 +194,8 @@ class BuiltinAgentToolsService {
           'properties': {
             'query': {
               'type': 'string',
-              'description': 'Search keyword, e.g. flutter, react, code-review.',
+              'description':
+                  'Search keyword, e.g. flutter, react, code-review.',
             },
           },
           'required': ['query'],
@@ -239,7 +239,8 @@ class BuiltinAgentToolsService {
             },
             'command': {
               'type': 'string',
-              'description': 'Desktop local stdio executable command (e.g. npx, uvx).',
+              'description':
+                  'Desktop local stdio executable command (e.g. npx, uvx).',
             },
             'args': {
               'type': 'array',
@@ -296,21 +297,16 @@ class BuiltinAgentToolsService {
       ),
       const LlmToolDefinition(
         name: toolListMcpServers,
-        description: 'List all configured MCP servers and their enabled status.',
-        parametersSchema: {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-        },
+        description:
+            'List all configured MCP servers and their enabled status.',
+        parametersSchema: {'type': 'object', 'properties': <String, dynamic>{}},
       ),
 
       // --- Assistant Presets (local SQLite persisted) ---
       const LlmToolDefinition(
         name: toolListAssistantPresets,
         description: 'List all locally persisted assistant presets.',
-        parametersSchema: {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-        },
+        parametersSchema: {'type': 'object', 'properties': <String, dynamic>{}},
       ),
       const LlmToolDefinition(
         name: toolSaveAssistantPreset,
@@ -325,7 +321,8 @@ class BuiltinAgentToolsService {
             },
             'description': {
               'type': 'string',
-              'description': 'Brief summary of what this assistant preset does.',
+              'description':
+                  'Brief summary of what this assistant preset does.',
             },
             'system_prompt': {
               'type': 'string',
@@ -346,7 +343,8 @@ class BuiltinAgentToolsService {
       ),
       const LlmToolDefinition(
         name: toolDeleteAssistantPreset,
-        description: 'Delete a locally persisted assistant preset by name or id.',
+        description:
+            'Delete a locally persisted assistant preset by name or id.',
         parametersSchema: {
           'type': 'object',
           'properties': {
@@ -538,27 +536,37 @@ class BuiltinAgentToolsService {
         toolDeleteSkill => await _execDeleteSkill(arguments),
         toolListSkills => _execListSkills(),
         toolSearchSkillsSh => await _execSearchSkillsSh(arguments, cancelToken),
-        toolInstallSkillSh =>
-          await _execInstallSkillSh(arguments, cancelToken),
+        toolInstallSkillSh => await _execInstallSkillSh(arguments, cancelToken),
         toolAddMcpServer => await _execAddMcpServer(arguments, cancelToken),
-        toolConnectMcpServer =>
-          await _execConnectMcpServer(arguments, cancelToken),
+        toolConnectMcpServer => await _execConnectMcpServer(
+          arguments,
+          cancelToken,
+        ),
         toolDeleteMcpServer => await _execDeleteMcpServer(arguments),
         toolListMcpServers => _execListMcpServers(),
         toolListAssistantPresets => await _execListAssistantPresets(),
         toolSaveAssistantPreset => await _execSaveAssistantPreset(arguments),
-        toolDeleteAssistantPreset =>
-          await _execDeleteAssistantPreset(arguments),
+        toolDeleteAssistantPreset => await _execDeleteAssistantPreset(
+          arguments,
+        ),
         toolWebSearch => await _execWebSearch(arguments, cancelToken),
         toolFetchWebpage => await _execFetchWebpage(arguments, cancelToken),
-        toolWorkspaceListFiles =>
-          await _execWorkspaceListFiles(arguments, workspaceRoots),
-        toolWorkspaceReadFile =>
-          await _execWorkspaceReadFile(arguments, workspaceRoots),
-        toolWorkspaceSearchFiles =>
-          await _execWorkspaceSearchFiles(arguments, workspaceRoots),
-        toolWorkspaceWriteFile =>
-          await _execWorkspaceWriteFile(arguments, workspaceRoots),
+        toolWorkspaceListFiles => await _execWorkspaceListFiles(
+          arguments,
+          workspaceRoots,
+        ),
+        toolWorkspaceReadFile => await _execWorkspaceReadFile(
+          arguments,
+          workspaceRoots,
+        ),
+        toolWorkspaceSearchFiles => await _execWorkspaceSearchFiles(
+          arguments,
+          workspaceRoots,
+        ),
+        toolWorkspaceWriteFile => await _execWorkspaceWriteFile(
+          arguments,
+          workspaceRoots,
+        ),
         _ => BuiltinToolExecutionResult(
           content: 'Unknown built-in tool: $toolName',
           isError: true,
@@ -662,11 +670,7 @@ class BuiltinAgentToolsService {
     return BuiltinToolExecutionResult(
       content: jsonEncode([
         for (final s in skills)
-          {
-            'name': s.name,
-            'description': s.description,
-            'enabled': s.enabled,
-          },
+          {'name': s.name, 'description': s.description, 'enabled': s.enabled},
       ]),
     );
   }
@@ -935,7 +939,9 @@ class BuiltinAgentToolsService {
     final description = (args['description'] as String? ?? '').trim();
     final systemPrompt = (args['system_prompt'] as String? ?? '').trim();
     final rawTemp = args['temperature'];
-    final temperature = rawTemp is num ? rawTemp.toDouble().clamp(0.0, 2.0) : null;
+    final temperature = rawTemp is num
+        ? rawTemp.toDouble().clamp(0.0, 2.0)
+        : null;
     final effortStr = (args['thinking_effort'] as String? ?? 'off').trim();
     final effort = ThinkingEffort.fromStorage(effortStr);
 
@@ -981,8 +987,7 @@ class BuiltinAgentToolsService {
     final target = all
         .where(
           (a) =>
-              a.id == name ||
-              a.name.trim().toLowerCase() == name.toLowerCase(),
+              a.id == name || a.name.trim().toLowerCase() == name.toLowerCase(),
         )
         .firstOrNull;
     if (target == null) {
@@ -1004,7 +1009,10 @@ class BuiltinAgentToolsService {
     CancelToken? cancelToken,
   ) async {
     final query = (args['query'] as String? ?? '').trim();
-    final maxResults = ((args['max_results'] as num?)?.toInt() ?? 6).clamp(1, 10);
+    final maxResults = ((args['max_results'] as num?)?.toInt() ?? 6).clamp(
+      1,
+      10,
+    );
     if (query.isEmpty) {
       return const BuiltinToolExecutionResult(
         content: 'Missing required parameter: query',
@@ -1094,7 +1102,8 @@ class BuiltinAgentToolsService {
         headers: const {
           'User-Agent':
               'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,text/plain,application/json',
+          'Accept':
+              'text/html,application/xhtml+xml,text/plain,application/json',
         },
         receiveTimeout: const Duration(seconds: 18),
       ),
@@ -1157,7 +1166,11 @@ class BuiltinAgentToolsService {
       caseSensitive: false,
       dotAll: true,
     );
-    final pRe = RegExp(r'<p[^>]*>(.*?)</p>', caseSensitive: false, dotAll: true);
+    final pRe = RegExp(
+      r'<p[^>]*>(.*?)</p>',
+      caseSensitive: false,
+      dotAll: true,
+    );
 
     for (final m in itemRe.allMatches(html)) {
       if (results.length >= limit) break;
@@ -1167,7 +1180,9 @@ class BuiltinAgentToolsService {
       final href = _decodeHtmlEntities(linkMatch.group(1) ?? '');
       final title = _stripHtmlTags(linkMatch.group(2) ?? '');
       final pMatch = pRe.firstMatch(block);
-      final snippet = pMatch != null ? _stripHtmlTags(pMatch.group(1) ?? '') : '';
+      final snippet = pMatch != null
+          ? _stripHtmlTags(pMatch.group(1) ?? '')
+          : '';
       if (title.isEmpty || !href.startsWith('http')) continue;
       results.add({'title': title, 'url': href, 'snippet': snippet});
     }
@@ -1185,7 +1200,11 @@ class BuiltinAgentToolsService {
       ' ',
     );
     text = text.replaceAll(
-      RegExp(r'<noscript[^>]*>.*?</noscript>', caseSensitive: false, dotAll: true),
+      RegExp(
+        r'<noscript[^>]*>.*?</noscript>',
+        caseSensitive: false,
+        dotAll: true,
+      ),
       ' ',
     );
     text = text.replaceAll(

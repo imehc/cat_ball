@@ -688,7 +688,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       for (final s in allSkills)
         if (s.enabled && skillIds.contains(s.id)) s,
     ];
-    if (trimmed.isEmpty && attachments.isEmpty && resolvedSkills.isEmpty) return;
+    if (trimmed.isEmpty && attachments.isEmpty && resolvedSkills.isEmpty) {
+      return;
+    }
 
     final db = ref.read(appDatabaseProvider);
     final attachmentStorage = ref.read(attachmentStorageProvider);
@@ -835,7 +837,8 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     }
 
     final skillBlocks = [
-      for (final s in resolvedSkills) SkillBlock(skillId: s.id, skillName: s.name),
+      for (final s in resolvedSkills)
+        SkillBlock(skillId: s.id, skillName: s.name),
     ];
 
     final userBlocks = <MessageBlock>[
@@ -1280,13 +1283,14 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final params = ConversationParameters.fromJsonString(
       conversation.parametersJson,
     );
-    final activeMessages = ConversationBranchTree.resolveActivePath(
-      allMessages: allMessages,
-      branchState: params.branchState,
-    )
-        .map((n) => n.message)
-        .where((m) => m.status != 'error' && m.role != 'system')
-        .toList();
+    final activeMessages =
+        ConversationBranchTree.resolveActivePath(
+              allMessages: allMessages,
+              branchState: params.branchState,
+            )
+            .map((n) => n.message)
+            .where((m) => m.status != 'error' && m.role != 'system')
+            .toList();
 
     const keepRecentCount = 4;
     if (activeMessages.length <= keepRecentCount) return false;
@@ -1316,7 +1320,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     for (var i = startIdx; i < toCompact.length; i++) {
       final m = toCompact[i];
       final roleLabel = m.role == 'user' ? 'User' : 'Assistant';
-      transcript.writeln('$roleLabel: ${TextUtils.truncate(m.plainText, 1200)}');
+      transcript.writeln(
+        '$roleLabel: ${TextUtils.truncate(m.plainText, 1200)}',
+      );
     }
 
     final runtimeConfig = await ref
@@ -1347,12 +1353,13 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
     final latestConv =
         await db.conversationDao.getConversationById(conversationId) ??
         conversation;
-    final latestParams = ConversationParameters.fromJsonString(
-      latestConv.parametersJson,
-    ).copyWith(
-      compressedContextSummary: summaryText,
-      compressedUpToMessageId: lastCompactedId,
-    );
+    final latestParams =
+        ConversationParameters.fromJsonString(
+          latestConv.parametersJson,
+        ).copyWith(
+          compressedContextSummary: summaryText,
+          compressedUpToMessageId: lastCompactedId,
+        );
     await db.conversationDao.upsertConversation(
       latestConv
           .toCompanion(true)
@@ -1681,11 +1688,12 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         if (stepThinkingBuf.isNotEmpty)
           ThinkingBlock(
             text: stepThinkingBuf.toString(),
-            durationMs: stepThinkingDurationMs ??
+            durationMs:
+                stepThinkingDurationMs ??
                 (stepThinkingStartedAt != null
                     ? DateTime.now()
-                        .difference(stepThinkingStartedAt!)
-                        .inMilliseconds
+                          .difference(stepThinkingStartedAt!)
+                          .inMilliseconds
                     : null),
             signature: stepSignatureBuf.isEmpty
                 ? null
@@ -1697,11 +1705,12 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
     void commitCurrentStepSegments() {
       if (stepThinkingBuf.isNotEmpty) {
-        final duration = stepThinkingDurationMs ??
+        final duration =
+            stepThinkingDurationMs ??
             (stepThinkingStartedAt != null
                 ? DateTime.now()
-                    .difference(stepThinkingStartedAt!)
-                    .inMilliseconds
+                      .difference(stepThinkingStartedAt!)
+                      .inMilliseconds
                 : null);
         if (duration != null) totalThinkingMs += duration;
         committedBlocks.add(
@@ -1777,8 +1786,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       final latestUserSkills = <String>{...params.activeSkillIds};
       for (final msg in validHistory.reversed) {
         if (msg.role == 'user') {
-          for (final sb
-              in decodeMessageBlocks(msg.blocksJson).whereType<SkillBlock>()) {
+          for (final sb in decodeMessageBlocks(
+            msg.blocksJson,
+          ).whereType<SkillBlock>()) {
             latestUserSkills.add(sb.skillId);
           }
           break;
@@ -2103,8 +2113,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           if (acc.name.isEmpty) continue;
           // 保障同一轮多步调用中每个 tool_call_id 全局唯一，防止部分中转接口每轮复用 "call_0" 导致上下文与 UI 错位
           final rawId = acc.id.trim();
-          final uniqueCallId =
-              (rawId.isNotEmpty && usedCallIds.add(rawId))
+          final uniqueCallId = (rawId.isNotEmpty && usedCallIds.add(rawId))
               ? rawId
               : 'call_${step}_${idx}_${_uuid.v4().substring(0, 8)}';
           usedCallIds.add(uniqueCallId);
@@ -2140,8 +2149,12 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
           isDuplicateCall.add(dup);
         }
         final allCallsAreCachedDuplicates = isDuplicateCall.every((d) => d);
-        final currentStepSignature = ([...stepCallSignatures]..sort()).join('|');
-        final isRepeatedStep = seenStepSignatures.contains(currentStepSignature);
+        final currentStepSignature = ([
+          ...stepCallSignatures,
+        ]..sort()).join('|');
+        final isRepeatedStep = seenStepSignatures.contains(
+          currentStepSignature,
+        );
         final isCyclicStep = hasRepeatingToolCycle([
           ...stepSignatureHistory,
           currentStepSignature,
@@ -2597,9 +2610,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
       final finalThinkingMs = totalThinkingMs > 0 ? totalThinkingMs : null;
 
       // 保持时间线顺序组装落库块，并将每个 ToolResultBlock 紧随其对应的 ToolCallBlock 存储
-      final resultsByCallId = {
-        for (final tr in allToolResults) tr.callId: tr,
-      };
+      final resultsByCallId = {for (final tr in allToolResults) tr.callId: tr};
       final appendedResultIds = <String>{};
       final finalBlocks = <MessageBlock>[];
       for (final block in committedBlocks) {
@@ -2797,7 +2808,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
   static String _buildPlaceholderTitle(String source) {
     final hasCjk = RegExp(r'[一-鿿]').hasMatch(source);
     final trimmed = source.trim();
-    if (trimmed.isNotEmpty && !hasCjk && RegExp(r'^[a-zA-Z0-9\s\p{P}]+$', unicode: true).hasMatch(trimmed)) {
+    if (trimmed.isNotEmpty &&
+        !hasCjk &&
+        RegExp(r'^[a-zA-Z0-9\s\p{P}]+$', unicode: true).hasMatch(trimmed)) {
       return 'New Chat';
     }
     return '新对话';
@@ -2850,9 +2863,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
         final candidateLines = lines
             .where((line) => !preambleReg.hasMatch(line))
             .toList();
-        cleaned = candidateLines.isNotEmpty
-            ? candidateLines.last
-            : lines.last;
+        cleaned = candidateLines.isNotEmpty ? candidateLines.last : lines.last;
       }
     }
 
@@ -2950,7 +2961,9 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
 
       for (final m in activePath) {
         final blocks = decodeMessageBlocks(m.blocksJson);
-        if (m.role == 'user' && firstUserText == null && firstUserFiles.isEmpty) {
+        if (m.role == 'user' &&
+            firstUserText == null &&
+            firstUserFiles.isEmpty) {
           final texts = blocks
               .whereType<TextBlock>()
               .map((b) => b.text.trim())
@@ -3001,10 +3014,7 @@ class ChatController extends Notifier<Map<String, StreamingMessageState>> {
             '2. 禁止输出任何思考过程、分析、寒暄或解释，仅输出 `<title>...</title>`；\n'
             '3. 标题内不要包含引号、书名号、Markdown 符号或句末标点。',
         messages: [
-          LlmMessageInput(
-            role: 'user',
-            text: contextBuf.toString().trim(),
-          ),
+          LlmMessageInput(role: 'user', text: contextBuf.toString().trim()),
         ],
         temperature: 0.2,
         // 推理类模型部分接口可能先消耗内部思考 token，预留充足预算防止正文被截空

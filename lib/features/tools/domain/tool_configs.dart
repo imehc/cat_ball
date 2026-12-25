@@ -147,7 +147,8 @@ class McpServerConfig {
         ?.trim()
         .toLowerCase();
 
-    final transport = (rawType == 'stdio' || (command.isNotEmpty && url.isEmpty))
+    final transport =
+        (rawType == 'stdio' || (command.isNotEmpty && url.isEmpty))
         ? McpTransportType.stdio
         : McpTransportType.streamableHttp;
 
@@ -485,19 +486,18 @@ class SkillsNotifier extends Notifier<List<SkillConfig>> {
           e.id == skill.id ||
           e.name.trim().toLowerCase() == skill.name.trim().toLowerCase(),
     );
-    final saved = idx == -1
-        ? skill
-        : skill.copyWith(updatedAt: DateTime.now());
+    final saved = idx == -1 ? skill : skill.copyWith(updatedAt: DateTime.now());
     final next = idx == -1
         ? [...state, saved]
-        : ([...state]..[idx] = SkillConfig(
-            id: state[idx].id,
-            name: saved.name,
-            description: saved.description,
-            instructions: saved.instructions,
-            enabled: saved.enabled,
-            updatedAt: saved.updatedAt,
-          ));
+        : ([...state]
+            ..[idx] = SkillConfig(
+              id: state[idx].id,
+              name: saved.name,
+              description: saved.description,
+              instructions: saved.instructions,
+              enabled: saved.enabled,
+              updatedAt: saved.updatedAt,
+            ));
     state = next;
     await _persist(next);
     return idx == -1 ? saved : next[idx];

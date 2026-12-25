@@ -1,4 +1,4 @@
-package com.example.cat_ball
+package com.imehc.gomao
 
 import io.flutter.embedding.android.FlutterActivity
 

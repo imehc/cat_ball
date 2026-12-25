@@ -116,15 +116,15 @@ class ChatComposer extends HookConsumerWidget {
 
     // 异步读取主目录所在 Git 分支名（先恢复 macOS 沙盒书签再直接读 .git/HEAD；授权刷新后自动重载）
     useEffect(() {
-      if (!PlatformUtils.isDesktop || primaryDir == null || primaryDir.isEmpty) {
+      if (!PlatformUtils.isDesktop ||
+          primaryDir == null ||
+          primaryDir.isEmpty) {
         gitBranch.value = null;
         return null;
       }
       var cancelled = false;
       Future<void>(() async {
-        await ref
-            .read(folderBookmarkServiceProvider)
-            .ensureAccess(primaryDir);
+        await ref.read(folderBookmarkServiceProvider).ensureAccess(primaryDir);
         final branch = await readGitBranchForDirectory(primaryDir);
         if (!cancelled) {
           gitBranch.value = branch;
@@ -170,7 +170,8 @@ class ChatComposer extends HookConsumerWidget {
     }, [activeWorkspace?.directoryPaths.join('\n'), allWorkspaces]);
 
     final workspaceDirsKey = effectiveContextDirs.join('\n');
-    final effectiveBrowseDir = browseDir.value ??
+    final effectiveBrowseDir =
+        browseDir.value ??
         (effectiveContextDirs.length == 1 ? effectiveContextDirs.first : null);
 
     // 预热 BFS 全工作区文件与文件夹索引（无需等到输入 `@` 才开始扫描，输入 `@` 瞬间秒出结果）
@@ -249,7 +250,8 @@ class ChatComposer extends HookConsumerWidget {
           }
           return;
         }
-        final spanKey = '${detected.kind.name}:${detected.start}:${detected.query}';
+        final spanKey =
+            '${detected.kind.name}:${detected.start}:${detected.query}';
         if (dismissedTriggerSpan.value == spanKey) {
           if (activeTrigger.value != null) activeTrigger.value = null;
           return;
@@ -436,9 +438,8 @@ class ChatComposer extends HookConsumerWidget {
         await showCupertinoModalPopup<void>(
           context: context,
           barrierDismissible: true,
-          builder: (_) => _MobileMcpBottomSheet(
-            onToggle: handleToggleMcpServer,
-          ),
+          builder: (_) =>
+              _MobileMcpBottomSheet(onToggle: handleToggleMcpServer),
         );
         return;
       }
@@ -449,10 +450,7 @@ class ChatComposer extends HookConsumerWidget {
         minWidth: 214,
         items: [
           if (mcpServers.isEmpty)
-            DesktopMenuItem<String>(
-              label: l10n.noMcpServers,
-              enabled: false,
-            )
+            DesktopMenuItem<String>(label: l10n.noMcpServers, enabled: false)
           else
             for (final s in mcpServers)
               DesktopMenuItem<String>(
@@ -553,10 +551,7 @@ class ChatComposer extends HookConsumerWidget {
 
       final skillChildren = <DesktopMenuItem<String>>[
         if (enabledSkills.isEmpty)
-          DesktopMenuItem<String>(
-            label: l10n.noEnabledSkills,
-            enabled: false,
-          )
+          DesktopMenuItem<String>(label: l10n.noEnabledSkills, enabled: false)
         else
           for (final s in enabledSkills)
             DesktopMenuItem<String>(
@@ -576,10 +571,7 @@ class ChatComposer extends HookConsumerWidget {
 
       final mcpChildren = <DesktopMenuItem<String>>[
         if (mcpServers.isEmpty)
-          DesktopMenuItem<String>(
-            label: l10n.noMcpServers,
-            enabled: false,
-          )
+          DesktopMenuItem<String>(label: l10n.noMcpServers, enabled: false)
         else
           for (final s in mcpServers)
             DesktopMenuItem<String>(
@@ -903,7 +895,9 @@ class ChatComposer extends HookConsumerWidget {
     Future<void> handleSend({bool interrupt = false}) async {
       final text = controller.text.trim();
       final skillIds = selectedSkills.map((s) => s.id).toList();
-      if (text.isEmpty && pendingAttachments.isEmpty && skillIds.isEmpty) return;
+      if (text.isEmpty && pendingAttachments.isEmpty && skillIds.isEmpty) {
+        return;
+      }
       final attachments = ref
           .read(pendingAttachmentsProvider.notifier)
           .takeAll();
@@ -1061,7 +1055,8 @@ class ChatComposer extends HookConsumerWidget {
                 subtitle: m.desc,
                 icon: m.icon,
                 isSelected: m.selected,
-                dividerBefore: !addedModeDivider && quickCommandItems.isNotEmpty,
+                dividerBefore:
+                    !addedModeDivider && quickCommandItems.isNotEmpty,
               ),
             );
             addedModeDivider = true;
@@ -1143,8 +1138,8 @@ class ChatComposer extends HookConsumerWidget {
           for (final entry in dedupMap.values) {
             final lowerName = entry.fileName.toLowerCase();
             final lowerRel = entry.relativePath.toLowerCase();
-            final inCurrent = curDir != null &&
-                p.isWithin(curDir, entry.absolutePath);
+            final inCurrent =
+                curDir != null && p.isWithin(curDir, entry.absolutePath);
             if (lowerName.startsWith(effectiveAtQuery)) {
               if (inCurrent) {
                 inCurFolderPrefix.add(entry);
@@ -1349,7 +1344,8 @@ class ChatComposer extends HookConsumerWidget {
             items: quickCommandItems,
             selectedIndex: clampedQuickIdx,
             keyboardNavTick: keyboardNavTick.value,
-            showSearchBar: trigger.kind == _ComposerTriggerKind.at &&
+            showSearchBar:
+                trigger.kind == _ComposerTriggerKind.at &&
                 canonicalWorkspaceRoots.isNotEmpty,
             searchQuery: panelSearchQuery.value,
             browseLabel: currentBrowseLabel,
@@ -1576,8 +1572,9 @@ class ChatComposer extends HookConsumerWidget {
         ? tokens.accent
         : switch (currentParams.responseMode) {
             ChatResponseMode.plan => planColor.withValues(alpha: 0.65),
-            ChatResponseMode.answerOnly =>
-              answerOnlyColor.withValues(alpha: 0.65),
+            ChatResponseMode.answerOnly => answerOnlyColor.withValues(
+              alpha: 0.65,
+            ),
             ChatResponseMode.normal => tokens.border,
           };
 
@@ -1854,7 +1851,8 @@ class ChatComposer extends HookConsumerWidget {
                                   size: 14,
                                 )
                               : null,
-                          label: activeModel?.displayName ?? l10n.noModelSelected,
+                          label:
+                              activeModel?.displayName ?? l10n.noModelSelected,
                           maxWidth: 120,
                           tooltip: l10n.selectModel,
                           onTap: () => onPickModel!(modelButtonKey),
@@ -2039,102 +2037,104 @@ class ChatComposer extends HookConsumerWidget {
                   child: Row(
                     children: [
                       if (PlatformUtils.isDesktop) ...[
-                  _CompactDropdownButton(
-                    key: folderButtonKey,
-                    icon: (activeWorkspace?.hasDirectory ?? false)
-                        ? CupertinoIcons.folder_fill
-                        : CupertinoIcons.folder,
-                    label: folderChipLabel,
-                    tintColor: (activeWorkspace?.hasDirectory ?? false)
-                        ? tokens.accent
-                        : null,
-                    maxWidth: 190,
-                    tooltip: folderChipTooltip,
-                    onTap: handleOpenFolderMenu,
+                        _CompactDropdownButton(
+                          key: folderButtonKey,
+                          icon: (activeWorkspace?.hasDirectory ?? false)
+                              ? CupertinoIcons.folder_fill
+                              : CupertinoIcons.folder,
+                          label: folderChipLabel,
+                          tintColor: (activeWorkspace?.hasDirectory ?? false)
+                              ? tokens.accent
+                              : null,
+                          maxWidth: 190,
+                          tooltip: folderChipTooltip,
+                          onTap: handleOpenFolderMenu,
+                        ),
+                        if (gitBranch.value != null &&
+                            gitBranch.value!.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          _CompactDropdownButton(
+                            key: gitBranchButtonKey,
+                            icon: CupertinoIcons.arrow_branch,
+                            label: gitBranch.value!,
+                            maxWidth: 168,
+                            tooltip:
+                                '${l10n.gitBranchesLabel}: ${gitBranch.value!}',
+                            onTap: () async {
+                              final dir = primaryDir;
+                              if (dir == null || dir.isEmpty) return;
+                              final branches = await readLocalGitBranches(dir);
+                              final currentBranch = gitBranch.value;
+                              final displayBranches = branches.isNotEmpty
+                                  ? branches
+                                  : [?currentBranch];
+                              if (!context.mounted) return;
+                              final picked = await showDesktopPopupMenu<String>(
+                                context: context,
+                                anchorKey: gitBranchButtonKey,
+                                preferAbove: true,
+                                minWidth: 210,
+                                maxWidth: 300,
+                                items: [
+                                  for (final b in displayBranches)
+                                    DesktopMenuItem<String>(
+                                      value: 'copy:$b',
+                                      label: b,
+                                      icon: CupertinoIcons.arrow_branch,
+                                      isSelected: b == currentBranch,
+                                    ),
+                                  DesktopMenuItem<String>(
+                                    value: 'refresh',
+                                    label: l10n.refresh,
+                                    icon: CupertinoIcons.refresh,
+                                    dividerBefore: displayBranches.isNotEmpty,
+                                  ),
+                                ],
+                              );
+                              if (!context.mounted || picked == null) return;
+                              if (picked == 'refresh') {
+                                folderRefreshNonce.value++;
+                              } else if (picked.startsWith('copy:')) {
+                                final b = picked.substring(5);
+                                await Clipboard.setData(ClipboardData(text: b));
+                                if (context.mounted) {
+                                  GomaoToast.show(
+                                    context,
+                                    l10n.gitBranchCopied(b),
+                                    icon: CupertinoIcons.checkmark_alt,
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                        ],
+                        const SizedBox(width: 4),
+                      ],
+                      _CompactDropdownButton(
+                        key: permButtonKey,
+                        icon: switch (currentParams.permissionMode) {
+                          AgentPermissionMode.askApproval =>
+                            CupertinoIcons.checkmark_shield,
+                          AgentPermissionMode.autoSafe =>
+                            CupertinoIcons.wand_stars,
+                          AgentPermissionMode.fullAccess =>
+                            CupertinoIcons.exclamationmark_shield,
+                        },
+                        label: permissionChipLabel,
+                        tintColor: switch (currentParams.permissionMode) {
+                          AgentPermissionMode.askApproval => null,
+                          AgentPermissionMode.autoSafe => tokens.accent,
+                          AgentPermissionMode.fullAccess => warningColor,
+                        },
+                        tooltip: l10n.permissionModeLabel,
+                        onTap: handleOpenPermissionPopover,
+                      ),
+                    ],
                   ),
-                  if (gitBranch.value != null &&
-                      gitBranch.value!.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    _CompactDropdownButton(
-                      key: gitBranchButtonKey,
-                      icon: CupertinoIcons.arrow_branch,
-                      label: gitBranch.value!,
-                      maxWidth: 168,
-                      tooltip: '${l10n.gitBranchesLabel}: ${gitBranch.value!}',
-                      onTap: () async {
-                        final dir = primaryDir;
-                        if (dir == null || dir.isEmpty) return;
-                        final branches = await readLocalGitBranches(dir);
-                        final currentBranch = gitBranch.value;
-                        final displayBranches = branches.isNotEmpty
-                            ? branches
-                            : [?currentBranch];
-                        if (!context.mounted) return;
-                        final picked = await showDesktopPopupMenu<String>(
-                          context: context,
-                          anchorKey: gitBranchButtonKey,
-                          preferAbove: true,
-                          minWidth: 210,
-                          maxWidth: 300,
-                          items: [
-                            for (final b in displayBranches)
-                              DesktopMenuItem<String>(
-                                value: 'copy:$b',
-                                label: b,
-                                icon: CupertinoIcons.arrow_branch,
-                                isSelected: b == currentBranch,
-                              ),
-                            DesktopMenuItem<String>(
-                              value: 'refresh',
-                              label: l10n.refresh,
-                              icon: CupertinoIcons.refresh,
-                              dividerBefore: displayBranches.isNotEmpty,
-                            ),
-                          ],
-                        );
-                        if (!context.mounted || picked == null) return;
-                        if (picked == 'refresh') {
-                          folderRefreshNonce.value++;
-                        } else if (picked.startsWith('copy:')) {
-                          final b = picked.substring(5);
-                          await Clipboard.setData(ClipboardData(text: b));
-                          if (context.mounted) {
-                            GomaoToast.show(
-                              context,
-                              l10n.gitBranchCopied(b),
-                              icon: CupertinoIcons.checkmark_alt,
-                            );
-                          }
-                        }
-                      },
-                    ),
-                  ],
-                  const SizedBox(width: 4),
-                ],
-                _CompactDropdownButton(
-                  key: permButtonKey,
-                  icon: switch (currentParams.permissionMode) {
-                    AgentPermissionMode.askApproval =>
-                      CupertinoIcons.checkmark_shield,
-                    AgentPermissionMode.autoSafe => CupertinoIcons.wand_stars,
-                    AgentPermissionMode.fullAccess =>
-                      CupertinoIcons.exclamationmark_shield,
-                  },
-                  label: permissionChipLabel,
-                  tintColor: switch (currentParams.permissionMode) {
-                    AgentPermissionMode.askApproval => null,
-                    AgentPermissionMode.autoSafe => tokens.accent,
-                    AgentPermissionMode.fullAccess => warningColor,
-                  },
-                  tooltip: l10n.permissionModeLabel,
-                  onTap: handleOpenPermissionPopover,
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
+          );
 
     final composerColumn = Column(
       mainAxisSize: MainAxisSize.min,
@@ -2188,17 +2188,12 @@ class ChatComposer extends HookConsumerWidget {
               focusNode.requestFocus();
             },
             onRemove: (item) {
-              ref
-                  .read(queuedMessagesProvider.notifier)
-                  .remove(convId, item.id);
+              ref.read(queuedMessagesProvider.notifier).remove(convId, item.id);
             },
           ),
           const SizedBox(height: 8),
         ],
-        CompositedTransformTarget(
-          link: composerLayerLink,
-          child: composerCard,
-        ),
+        CompositedTransformTarget(link: composerLayerLink, child: composerCard),
       ],
     );
 
@@ -2574,11 +2569,7 @@ class _QueuedMessagesBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                CupertinoIcons.clock,
-                size: 13,
-                color: tokens.accent,
-              ),
+              Icon(CupertinoIcons.clock, size: 13, color: tokens.accent),
               const SizedBox(width: 6),
               Text(
                 l10n.queuedMessagesHeader(items.length),
@@ -3350,7 +3341,8 @@ Future<List<_WorkspaceFileEntry>> _indexWorkspaceFiles(
   const maxDepth = 8;
   final results = <_WorkspaceFileEntry>[];
 
-  final queue = Queue<({Directory dir, String root, String label, int depth})>();
+  final queue =
+      Queue<({Directory dir, String root, String label, int depth})>();
   for (final rawRoot in directories) {
     final dir = Directory(rawRoot);
     if (!await dir.exists()) continue;
@@ -3427,8 +3419,12 @@ Future<List<_WorkspaceFileEntry>> _indexWorkspaceFiles(
 IconData _iconForFileExtension(String fileName) {
   final ext = p.extension(fileName).toLowerCase();
   return switch (ext) {
-    '.png' || '.jpg' || '.jpeg' || '.webp' || '.gif' || '.svg' =>
-      CupertinoIcons.photo,
+    '.png' ||
+    '.jpg' ||
+    '.jpeg' ||
+    '.webp' ||
+    '.gif' ||
+    '.svg' => CupertinoIcons.photo,
     '.pdf' => CupertinoIcons.doc_richtext,
     '.md' || '.txt' => CupertinoIcons.doc_text,
     '.dart' ||
@@ -3738,7 +3734,8 @@ class _QuickCommandOverlaySurfaceState
                                   Icon(
                                     item.icon,
                                     size: 14.5,
-                                    color: item.isFolder ||
+                                    color:
+                                        item.isFolder ||
                                             item.isSelected ||
                                             isHighlighted
                                         ? tokens.accent
@@ -4087,9 +4084,8 @@ class _MobileComposerToolsSheet extends StatelessWidget {
                     icon: CupertinoIcons.checkmark_shield,
                     label: l10n.permissionAskTitle,
                     selected: permissionMode == AgentPermissionMode.askApproval,
-                    onTap: () => onSelectPermissionMode(
-                      AgentPermissionMode.askApproval,
-                    ),
+                    onTap: () =>
+                        onSelectPermissionMode(AgentPermissionMode.askApproval),
                   ),
                   buildPill(
                     icon: CupertinoIcons.wand_stars,
@@ -4182,10 +4178,8 @@ class _MobileMcpBottomSheet extends ConsumerWidget {
                     shrinkWrap: true,
                     padding: EdgeInsets.zero,
                     itemCount: servers.length,
-                    separatorBuilder: (_, _) => Container(
-                      height: 0.6,
-                      color: tokens.borderSubtle,
-                    ),
+                    separatorBuilder: (_, _) =>
+                        Container(height: 0.6, color: tokens.borderSubtle),
                     itemBuilder: (_, index) {
                       final s = servers[index];
                       return Padding(

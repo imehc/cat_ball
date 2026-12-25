@@ -51,9 +51,7 @@ class AppUpdateService {
   String get repositoryUrl => 'https://github.com/$repoOwner/$repoName';
 
   /// 检查 GitHub Releases 最新版本信息
-  Future<AppUpdateInfo> checkForUpdate({
-    String? targetPlatformOverride,
-  }) async {
+  Future<AppUpdateInfo> checkForUpdate({String? targetPlatformOverride}) async {
     final currentRaw = await _currentVersionProvider();
     final currentVer =
         SemVer.tryParse(currentRaw) ??
@@ -222,7 +220,9 @@ class AppUpdateService {
         // 退出当前进程，避免安装程序覆盖可执行文件时因文件占用失败
         exit(0);
       }
-      await Process.run('explorer', ['/select,${filePath.replaceAll('/', r'\')}']);
+      await Process.run('explorer', [
+        '/select,${filePath.replaceAll('/', r'\')}',
+      ]);
       return;
     }
 

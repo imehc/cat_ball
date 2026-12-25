@@ -134,14 +134,11 @@ class MessageListView extends HookConsumerWidget {
     void scheduleOutlineSync() {
       if (programmaticScrollDepth.value > 0) return;
       if (outlineThrottleTimer.value != null) return;
-      outlineThrottleTimer.value = Timer(
-        const Duration(milliseconds: 80),
-        () {
-          outlineThrottleTimer.value = null;
-          recordMountedItemHeights();
-          updateActiveOutlineItem();
-        },
-      );
+      outlineThrottleTimer.value = Timer(const Duration(milliseconds: 80), () {
+        outlineThrottleTimer.value = null;
+        recordMountedItemHeights();
+        updateActiveOutlineItem();
+      });
     }
 
     void scrollToBottomIfPinned() {
@@ -1029,9 +1026,7 @@ class _UserMessageTile extends HookConsumerWidget {
 
     Future<void> handleSaveEdit() async {
       final next = editController.text.trim();
-      if (next.isEmpty &&
-          editingAttachments.isEmpty &&
-          editingSkills.isEmpty) {
+      if (next.isEmpty && editingAttachments.isEmpty && editingSkills.isEmpty) {
         return;
       }
       editing.value = false;
@@ -1154,14 +1149,13 @@ class _UserMessageTile extends HookConsumerWidget {
                                         _EditAttachmentChip(
                                           attachment: att,
                                           onRemove: () {
-                                            keptAttachmentIds.value =
-                                                keptAttachmentIds.value
-                                                    .where(
-                                                      (id) =>
-                                                          id !=
-                                                          att.attachmentId,
-                                                    )
-                                                    .toList();
+                                            keptAttachmentIds
+                                                .value = keptAttachmentIds.value
+                                                .where(
+                                                  (id) =>
+                                                      id != att.attachmentId,
+                                                )
+                                                .toList();
                                           },
                                         ),
                                     ],
@@ -1173,9 +1167,11 @@ class _UserMessageTile extends HookConsumerWidget {
                                   children: [
                                     if (editingAttachments.isNotEmpty &&
                                         editingAttachments.length <= 2) ...[
-                                      for (var i = 0;
-                                          i < editingAttachments.length;
-                                          i++) ...[
+                                      for (
+                                        var i = 0;
+                                        i < editingAttachments.length;
+                                        i++
+                                      ) ...[
                                         if (i > 0) const SizedBox(width: 5),
                                         _EditAttachmentChip(
                                           attachment: editingAttachments[i],
@@ -1183,12 +1179,10 @@ class _UserMessageTile extends HookConsumerWidget {
                                             final removeId =
                                                 editingAttachments[i]
                                                     .attachmentId;
-                                            keptAttachmentIds.value =
-                                                keptAttachmentIds.value
-                                                    .where(
-                                                      (id) => id != removeId,
-                                                    )
-                                                    .toList();
+                                            keptAttachmentIds
+                                                .value = keptAttachmentIds.value
+                                                .where((id) => id != removeId)
+                                                .toList();
                                           },
                                         ),
                                       ],
@@ -1379,10 +1373,7 @@ class _UserMessageTile extends HookConsumerWidget {
 
 /// 编辑历史用户消息时的紧凑附件胶囊（与输入框保持同行展示）
 class _EditAttachmentChip extends StatelessWidget {
-  const _EditAttachmentChip({
-    required this.attachment,
-    required this.onRemove,
-  });
+  const _EditAttachmentChip({required this.attachment, required this.onRemove});
 
   final AttachmentBlock attachment;
   final VoidCallback onRemove;
@@ -1402,9 +1393,7 @@ class _EditAttachmentChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            attachment.isImage
-                ? CupertinoIcons.photo
-                : CupertinoIcons.doc_text,
+            attachment.isImage ? CupertinoIcons.photo : CupertinoIcons.doc_text,
             size: 13,
             color: tokens.accent,
           ),
@@ -1515,8 +1504,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
           .join('\n');
       return TextUtils.estimateTokens('$thinkingJoined\n$textContent');
     }();
-    final tokensPerSec =
-        (message.latencyMs != null && message.latencyMs! > 0)
+    final tokensPerSec = (message.latencyMs != null && message.latencyMs! > 0)
         ? TextUtils.formatTokensPerSecond(
             outputTokens: estimatedOutputTokens,
             durationMs: message.latencyMs!,
@@ -1721,10 +1709,7 @@ class _AssistantMessageTile extends HookConsumerWidget {
 
 /// 正在流式输出的 AI 回复气泡
 class _StreamingAssistantTile extends ConsumerWidget {
-  const _StreamingAssistantTile({
-    required this.streaming,
-    this.onContentGrow,
-  });
+  const _StreamingAssistantTile({required this.streaming, this.onContentGrow});
 
   final StreamingMessageState streaming;
   final VoidCallback? onContentGrow;
@@ -1913,12 +1898,14 @@ List<Widget> _buildChronologicalBlockWidgets({
 
       case TextBlock(:final text):
         if (text.isNotEmpty) {
-          final hasMoreVisible = blocks.skip(i + 1).any(
-            (b) =>
-                b is ToolCallBlock ||
-                b is ThinkingBlock ||
-                (b is TextBlock && b.text.isNotEmpty),
-          );
+          final hasMoreVisible = blocks
+              .skip(i + 1)
+              .any(
+                (b) =>
+                    b is ToolCallBlock ||
+                    b is ThinkingBlock ||
+                    (b is TextBlock && b.text.isNotEmpty),
+              );
           final isActiveStreamingTail = isStreaming && !hasMoreVisible;
           widgets.add(
             Padding(
@@ -2195,10 +2182,7 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
     final spans = <InlineSpan>[];
     if (solidLocalEnd > 0) {
       spans.add(
-        TextSpan(
-          text: displayLine.substring(0, solidLocalEnd),
-          style: style,
-        ),
+        TextSpan(text: displayLine.substring(0, solidLocalEnd), style: style),
       );
     }
 
@@ -2211,8 +2195,10 @@ class _SmoothStreamingMarkdownState extends State<_SmoothStreamingMarkdown> {
         nextIdx++;
       }
       final charGlobalPos = baseGlobal + idx;
-      final progress =
-          ((_cursorPos - charGlobalPos) / _fadeWindowChars).clamp(0.0, 1.0);
+      final progress = ((_cursorPos - charGlobalPos) / _fadeWindowChars).clamp(
+        0.0,
+        1.0,
+      );
       final easedAlpha = Curves.easeOut.transform(progress);
       final ch = displayLine.substring(idx, nextIdx);
       if (easedAlpha >= 0.98) {
@@ -2270,10 +2256,7 @@ class _ToolActionPresentation {
 
 /// 醒目的文件读写操作彩色胶囊标签（清晰区分 读文件 / 修改文件 / 新建文件 / 目录 / 搜索）
 class _ToolOperationBadge extends StatelessWidget {
-  const _ToolOperationBadge({
-    required this.label,
-    required this.color,
-  });
+  const _ToolOperationBadge({required this.label, required this.color});
 
   final String label;
   final Color color;
@@ -2326,7 +2309,9 @@ _ToolActionPresentation _describeToolCall(
   } catch (_) {}
 
   Map<String, dynamic>? parsedResult;
-  if (result != null && !result.isError && result.content.trim().startsWith('{')) {
+  if (result != null &&
+      !result.isError &&
+      result.content.trim().startsWith('{')) {
     try {
       final decoded = jsonDecode(result.content);
       if (decoded is Map<String, dynamic>) parsedResult = decoded;
@@ -2363,11 +2348,14 @@ _ToolActionPresentation _describeToolCall(
   }
 
   String? readFileMeta() {
-    final start = (parsedResult?['start_line'] as num?)?.toInt() ??
+    final start =
+        (parsedResult?['start_line'] as num?)?.toInt() ??
         (args['start_line'] as num?)?.toInt();
     final end = (parsedResult?['end_line'] as num?)?.toInt();
     final total = (parsedResult?['total_lines'] as num?)?.toInt();
-    if (start != null && end != null && (start > 1 || (total != null && end < total))) {
+    if (start != null &&
+        end != null &&
+        (start > 1 || (total != null && end < total))) {
       return 'L$start–$end';
     }
     if (total != null && total > 0) {

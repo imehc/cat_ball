@@ -265,8 +265,7 @@ class OpenAiChatAdapter extends LlmProtocolAdapter {
               final url = (urlCit['url'] as String).trim();
               if (url.isNotEmpty && seenCitationUrls.add(url)) {
                 yield CitationEvent(
-                  title:
-                      (urlCit['title'] as String?)?.trim().isNotEmpty == true
+                  title: (urlCit['title'] as String?)?.trim().isNotEmpty == true
                       ? (urlCit['title'] as String).trim()
                       : url,
                   url: url,

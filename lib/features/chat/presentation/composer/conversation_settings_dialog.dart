@@ -37,9 +37,7 @@ Future<void> showConversationSettingsDialog({
           ? (spaceAbove >= 180 || spaceAbove >= spaceBelow)
           : (spaceBelow < 260 && spaceAbove > spaceBelow);
 
-      var left = alignRight
-          ? anchorRect.right - popoverWidth
-          : anchorRect.left;
+      var left = alignRight ? anchorRect.right - popoverWidth : anchorRect.left;
       left = left.clamp(
         12.0,
         (screenSize.width - popoverWidth - 12.0).clamp(12.0, screenSize.width),

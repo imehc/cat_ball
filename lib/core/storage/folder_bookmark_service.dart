@@ -64,7 +64,9 @@ class FolderBookmarkService {
       if (ok) {
         _restoredPaths.add(canonical);
         final refreshed = result?['refreshedBookmark'] as String?;
-        if (refreshed != null && refreshed.isNotEmpty && refreshed != bookmark) {
+        if (refreshed != null &&
+            refreshed.isNotEmpty &&
+            refreshed != bookmark) {
           map[canonical] = refreshed;
           await _writeStoredMap(map);
         }

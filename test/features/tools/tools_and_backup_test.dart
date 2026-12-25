@@ -64,7 +64,11 @@ void main() {
       final fs = parsed.firstWhere((e) => e.name == 'filesystem');
       expect(fs.transportType, McpTransportType.stdio);
       expect(fs.command, 'npx');
-      expect(fs.args, ['-y', '@modelcontextprotocol/server-filesystem', '/tmp']);
+      expect(fs.args, [
+        '-y',
+        '@modelcontextprotocol/server-filesystem',
+        '/tmp',
+      ]);
       expect(fs.env['NODE_ENV'], 'production');
 
       final remote = parsed.firstWhere((e) => e.name == 'remote-docs');
@@ -76,7 +80,9 @@ void main() {
       final reparsed = McpJsonCodec.parseStandardConfig(encoded);
       expect(reparsed.length, 2);
       expect(
-        reparsed.firstWhere((e) => e.name == 'remote-docs').headers['Authorization'],
+        reparsed
+            .firstWhere((e) => e.name == 'remote-docs')
+            .headers['Authorization'],
         'Bearer secret',
       );
     });
@@ -139,7 +145,11 @@ void main() {
         ArchiveFile('code-review/SKILL.md', skill1Bytes.length, skill1Bytes),
       );
       archive.addFile(
-        ArchiveFile('__MACOSX/code-review/._SKILL.md', macosxNoise.length, macosxNoise),
+        ArchiveFile(
+          '__MACOSX/code-review/._SKILL.md',
+          macosxNoise.length,
+          macosxNoise,
+        ),
       );
 
       final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
@@ -439,9 +449,9 @@ void main() {
       // 准备临时更新缓存文件
       final updDir = Directory(p.join(tempDir.path, 'gomao_updates'));
       await updDir.create(recursive: true);
-      await File(p.join(updDir.path, 'app.dmg')).writeAsBytes(
-        Uint8List.fromList(List.filled(500, 3)),
-      );
+      await File(
+        p.join(updDir.path, 'app.dmg'),
+      ).writeAsBytes(Uint8List.fromList(List.filled(500, 3)));
 
       final cacheService = CacheService(
         container.read(_dummyRefProvider),
@@ -578,9 +588,7 @@ void main() {
           id: 'msg_1',
           conversationId: 'conv_1',
           role: 'user',
-          blocksJson: Value(
-            encodeMessageBlocks([const TextBlock(text: '你好')]),
-          ),
+          blocksJson: Value(encodeMessageBlocks([const TextBlock(text: '你好')])),
           plainText: const Value('你好'),
         ),
       );

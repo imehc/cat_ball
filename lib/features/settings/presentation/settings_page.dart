@@ -136,9 +136,7 @@ class _DesktopSettingsModal extends HookWidget {
     final modalHeight = (screen.height - 64).clamp(440.0, 660.0);
 
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): onClose,
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
       child: Focus(
         autofocus: true,
         child: Center(

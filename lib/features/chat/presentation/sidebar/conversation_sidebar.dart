@@ -901,7 +901,9 @@ class _WorkspaceTile extends HookConsumerWidget {
           onNewChatInWorkspace();
         } else if (action.startsWith('reveal:')) {
           final idx = int.tryParse(action.substring(7));
-          if (idx != null && idx >= 0 && idx < workspace.directoryPaths.length) {
+          if (idx != null &&
+              idx >= 0 &&
+              idx < workspace.directoryPaths.length) {
             await revealFolderInFileManager(workspace.directoryPaths[idx]);
           }
         } else if (action == 'edit') {
@@ -1044,7 +1046,10 @@ class _WorkspaceTile extends HookConsumerWidget {
                 ] else if (chatCount > 0)
                   Text(
                     '$chatCount',
-                    style: TextStyle(color: tokens.textTertiary, fontSize: 11.5),
+                    style: TextStyle(
+                      color: tokens.textTertiary,
+                      fontSize: 11.5,
+                    ),
                   ),
               ],
             ),
@@ -1135,9 +1140,7 @@ class _ConversationTile extends HookConsumerWidget {
     final hovered = useState(false);
     final moreBtnKey = useMemoized(GlobalKey.new);
     final isGeneratingTitle = ref.watch(
-      generatingTitleIdsProvider.select(
-        (ids) => ids.contains(conversation.id),
-      ),
+      generatingTitleIdsProvider.select((ids) => ids.contains(conversation.id)),
     );
     final tokens = context.tokens;
 
@@ -1162,11 +1165,7 @@ class _ConversationTile extends HookConsumerWidget {
             : null,
         onSecondaryTapDown: (details) {
           if (isDesktopPane || PlatformUtils.isDesktop) {
-            _showDesktopMenu(
-              context,
-              ref,
-              position: details.globalPosition,
-            );
+            _showDesktopMenu(context, ref, position: details.globalPosition);
           } else {
             _showMobileActionSheet(context, ref);
           }
@@ -1272,9 +1271,7 @@ class _ConversationTile extends HookConsumerWidget {
       ),
       DesktopMenuItem(
         value: 'ai_title',
-        label: isGeneratingTitle
-            ? l10n.generatingTitle
-            : l10n.regenerateTitle,
+        label: isGeneratingTitle ? l10n.generatingTitle : l10n.regenerateTitle,
         icon: CupertinoIcons.sparkles,
         enabled: !isGeneratingTitle,
       ),
@@ -1383,9 +1380,7 @@ class _ConversationTile extends HookConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    if (ref
-        .read(generatingTitleIdsProvider)
-        .contains(conversation.id)) {
+    if (ref.read(generatingTitleIdsProvider).contains(conversation.id)) {
       return;
     }
     final l10n = context.l10n;

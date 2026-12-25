@@ -190,80 +190,83 @@ void main() {
     expect(afterContinue[1].plainText, contains('已经输出的前半段——续写的后半段'));
   });
 
-  test('editAndResendUserMessage 与 regenerateMessage 完整保留历史版本分支并支持来回切换', () async {
-    var replyIndex = 0;
-    final adapter = _ScriptedAdapter((req, _) async* {
-      // 跳过自动标题请求
-      if (req.systemPrompt?.contains('对话标题') == true) {
-        yield const ContentDeltaEvent('测试对话');
-        return;
+  test(
+    'editAndResendUserMessage 与 regenerateMessage 完整保留历史版本分支并支持来回切换',
+    () async {
+      var replyIndex = 0;
+      final adapter = _ScriptedAdapter((req, _) async* {
+        // 跳过自动标题请求
+        if (req.systemPrompt?.contains('对话标题') == true) {
+          yield const ContentDeltaEvent('测试对话');
+          return;
+        }
+        replyIndex++;
+        yield ContentDeltaEvent('回复 #$replyIndex: ${req.messages.last.text}');
+        yield const DoneEvent(finishReason: 'stop');
+      });
+
+      final container = await createContainer(adapter);
+      addTearDown(container.dispose);
+
+      final ctrl = container.read(chatControllerProvider.notifier);
+      await ctrl.sendMessage(text: '原始提问');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final activeId = container.read(activeConversationIdProvider)!;
+      Future<List<BranchMessageNode>> readActivePath() async {
+        final conv = (await db.conversationDao.getConversationById(activeId))!;
+        final all = await db.messageDao.getMessagesByConversation(activeId);
+        final branch = ConversationParameters.fromJsonString(
+          conv.parametersJson,
+        ).branchState;
+        return ConversationBranchTree.resolveActivePath(
+          allMessages: all,
+          branchState: branch,
+        );
       }
-      replyIndex++;
-      yield ContentDeltaEvent('回复 #$replyIndex: ${req.messages.last.text}');
-      yield const DoneEvent(finishReason: 'stop');
-    });
 
-    final container = await createContainer(adapter);
-    addTearDown(container.dispose);
+      var path = await readActivePath();
+      expect(path.length, 2);
+      expect(path[1].message.plainText, '回复 #1: 原始提问');
 
-    final ctrl = container.read(chatControllerProvider.notifier);
-    await ctrl.sendMessage(text: '原始提问');
-    await Future<void>.delayed(const Duration(milliseconds: 40));
+      // 重新生成 AI 回复：保留回复 #1，新增回复 #2，且当前分支为 2 / 2
+      await ctrl.regenerateMessage(path[1].message);
+      path = await readActivePath();
+      expect(path.length, 2);
+      expect(path[1].message.plainText, '回复 #2: 原始提问');
+      expect(path[1].siblingCount, 2);
+      expect(path[1].siblingIndex, 1);
 
-    final activeId = container.read(activeConversationIdProvider)!;
-    Future<List<BranchMessageNode>> readActivePath() async {
-      final conv = (await db.conversationDao.getConversationById(activeId))!;
-      final all = await db.messageDao.getMessagesByConversation(activeId);
-      final branch = ConversationParameters.fromJsonString(
-        conv.parametersJson,
-      ).branchState;
-      return ConversationBranchTree.resolveActivePath(
-        allMessages: all,
-        branchState: branch,
+      // 切回 AI 回复的 1 / 2 分支，旧回答仍然完整存在
+      await ctrl.switchBranch(
+        conversationId: activeId,
+        parentKey: path[1].parentKey,
+        targetMessageId: path[1].previousSiblingId!,
       );
-    }
+      path = await readActivePath();
+      expect(path[1].message.plainText, '回复 #1: 原始提问');
+      expect(path[1].siblingIndex, 0);
 
-    var path = await readActivePath();
-    expect(path.length, 2);
-    expect(path[1].message.plainText, '回复 #1: 原始提问');
+      // 编辑用户消息并重发：原提问及其历史回复均保留，生成新用户分支 2 / 2
+      await ctrl.editAndResendUserMessage(path[0].message, '修改后的提问');
+      path = await readActivePath();
+      expect(path.length, 2);
+      expect(path[0].message.plainText, '修改后的提问');
+      expect(path[0].siblingCount, 2);
+      expect(path[0].siblingIndex, 1);
+      expect(path[1].message.plainText, '回复 #3: 修改后的提问');
 
-    // 重新生成 AI 回复：保留回复 #1，新增回复 #2，且当前分支为 2 / 2
-    await ctrl.regenerateMessage(path[1].message);
-    path = await readActivePath();
-    expect(path.length, 2);
-    expect(path[1].message.plainText, '回复 #2: 原始提问');
-    expect(path[1].siblingCount, 2);
-    expect(path[1].siblingIndex, 1);
-
-    // 切回 AI 回复的 1 / 2 分支，旧回答仍然完整存在
-    await ctrl.switchBranch(
-      conversationId: activeId,
-      parentKey: path[1].parentKey,
-      targetMessageId: path[1].previousSiblingId!,
-    );
-    path = await readActivePath();
-    expect(path[1].message.plainText, '回复 #1: 原始提问');
-    expect(path[1].siblingIndex, 0);
-
-    // 编辑用户消息并重发：原提问及其历史回复均保留，生成新用户分支 2 / 2
-    await ctrl.editAndResendUserMessage(path[0].message, '修改后的提问');
-    path = await readActivePath();
-    expect(path.length, 2);
-    expect(path[0].message.plainText, '修改后的提问');
-    expect(path[0].siblingCount, 2);
-    expect(path[0].siblingIndex, 1);
-    expect(path[1].message.plainText, '回复 #3: 修改后的提问');
-
-    // 切回用户消息的 1 / 2 分支，原始提问与原始回答同时恢复
-    await ctrl.switchBranch(
-      conversationId: activeId,
-      parentKey: path[0].parentKey,
-      targetMessageId: path[0].previousSiblingId!,
-    );
-    path = await readActivePath();
-    expect(path[0].message.plainText, '原始提问');
-    expect(path[1].message.plainText, '回复 #1: 原始提问');
-  });
+      // 切回用户消息的 1 / 2 分支，原始提问与原始回答同时恢复
+      await ctrl.switchBranch(
+        conversationId: activeId,
+        parentKey: path[0].parentKey,
+        targetMessageId: path[0].previousSiblingId!,
+      );
+      path = await readActivePath();
+      expect(path[0].message.plainText, '原始提问');
+      expect(path[1].message.plainText, '回复 #1: 原始提问');
+    },
+  );
 
   test('sanitizeGeneratedTitle 正确清洗思考标签、Markdown 与前缀，并支持手动重新生成标题', () async {
     expect(
@@ -273,7 +276,9 @@ void main() {
       'Flutter 工作区优化',
     );
     expect(
-      ChatController.sanitizeGeneratedTitle('Title: "Fix Streaming Smoothness."'),
+      ChatController.sanitizeGeneratedTitle(
+        'Title: "Fix Streaming Smoothness."',
+      ),
       'Fix Streaming Smoothness',
     );
     expect(
@@ -315,48 +320,57 @@ void main() {
     expect(afterRegen?.title, '平滑打字机流式方案');
   });
 
-  test('canonicalizeToolCallSignature 与 hasRepeatingToolCycle 正确识别语义等价与多步周期环路', () {
-    // JSON 键序、空格与默认参数归一化
-    expect(
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_read_file',
-        '{"relative_path":"./docs/DESKTOP_PRODUCT_ANALYSIS.md","start_line":1,"max_lines":500}',
-      ),
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_read_file',
-        '{ "relative_path" : "docs/DESKTOP_PRODUCT_ANALYSIS.md" }',
-      ),
-    );
-    expect(
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_list_files',
-        '{"relative_path": ".", "max_depth": 2}',
-      ),
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_list_files',
-        '{}',
-      ),
-    );
-    expect(
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_search_files',
-        '{"relative_path": "./", "query": "DESKTOP_PRODUCT_ANALYSIS"}',
-      ),
-      ChatController.canonicalizeToolCallSignature(
-        'workspace_search_files',
-        '{"query": "DESKTOP_PRODUCT_ANALYSIS"}',
-      ),
-    );
+  test(
+    'canonicalizeToolCallSignature 与 hasRepeatingToolCycle 正确识别语义等价与多步周期环路',
+    () {
+      // JSON 键序、空格与默认参数归一化
+      expect(
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_read_file',
+          '{"relative_path":"./docs/DESKTOP_PRODUCT_ANALYSIS.md","start_line":1,"max_lines":500}',
+        ),
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_read_file',
+          '{ "relative_path" : "docs/DESKTOP_PRODUCT_ANALYSIS.md" }',
+        ),
+      );
+      expect(
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_list_files',
+          '{"relative_path": ".", "max_depth": 2}',
+        ),
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_list_files',
+          '{}',
+        ),
+      );
+      expect(
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_search_files',
+          '{"relative_path": "./", "query": "DESKTOP_PRODUCT_ANALYSIS"}',
+        ),
+        ChatController.canonicalizeToolCallSignature(
+          'workspace_search_files',
+          '{"query": "DESKTOP_PRODUCT_ANALYSIS"}',
+        ),
+      );
 
-    // 1~3 步周期循环检测
-    expect(ChatController.hasRepeatingToolCycle(['A', 'A']), isTrue);
-    expect(ChatController.hasRepeatingToolCycle(['A', 'B', 'A', 'B']), isTrue);
-    expect(
-      ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A', 'B', 'C']),
-      isTrue,
-    );
-    expect(ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A']), isFalse);
-  });
+      // 1~3 步周期循环检测
+      expect(ChatController.hasRepeatingToolCycle(['A', 'A']), isTrue);
+      expect(
+        ChatController.hasRepeatingToolCycle(['A', 'B', 'A', 'B']),
+        isTrue,
+      );
+      expect(
+        ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A', 'B', 'C']),
+        isTrue,
+      );
+      expect(
+        ChatController.hasRepeatingToolCycle(['A', 'B', 'C', 'A']),
+        isFalse,
+      );
+    },
+  );
 
   test('多步跨轮重复只读工具调用（A→B→A→B）被去重拦截并在二次重复时硬熔断强制总结', () async {
     var turn = 0;

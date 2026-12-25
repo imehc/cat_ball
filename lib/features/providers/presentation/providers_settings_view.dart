@@ -152,7 +152,10 @@ class _EmptyProvidersCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppTokens.radiusSm),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             onPressed: onAddCustom,
-            child: Text(l10n.addProvider, style: const TextStyle(fontSize: 13.5)),
+            child: Text(
+              l10n.addProvider,
+              style: const TextStyle(fontSize: 13.5),
+            ),
           ),
         ],
       ),
@@ -775,10 +778,7 @@ class _ActionPillState extends State<_ActionPill> {
 
 /// 服务商新增/编辑弹窗（桌面端使用锚点下拉选择协议，移动端使用 ActionSheet）
 class _ProviderEditorDialog extends HookConsumerWidget {
-  const _ProviderEditorDialog({
-    this.existingProvider,
-    this.existingApiKey,
-  });
+  const _ProviderEditorDialog({this.existingProvider, this.existingApiKey});
 
   final ProviderEntity? existingProvider;
   final String? existingApiKey;

@@ -115,9 +115,7 @@ class TitleModelConfigIdNotifier extends Notifier<String?> {
   Future<void> select(String? modelConfigId) async {
     final normalized = modelConfigId?.trim();
     state = (normalized == null || normalized.isEmpty) ? null : normalized;
-    await ref
-        .read(preferencesStorageProvider)
-        .setTitleModelConfigId(state);
+    await ref.read(preferencesStorageProvider).setTitleModelConfigId(state);
   }
 }
 

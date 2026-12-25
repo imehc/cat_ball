@@ -147,7 +147,10 @@ class _McpManagementSection extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               minimumSize: const Size(32, 32),
               onPressed: handleImportJsonFile,
-              child: Text(l10n.importJson, style: const TextStyle(fontSize: 13)),
+              child: Text(
+                l10n.importJson,
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
             CupertinoButton(
               color: tokens.surfaceSecondary,
@@ -1281,10 +1284,8 @@ class _SkillsShBrowserDialog extends HookConsumerWidget {
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       itemCount: results.value.length,
-                      separatorBuilder: (_, _) => Container(
-                        height: 0.6,
-                        color: tokens.borderSubtle,
-                      ),
+                      separatorBuilder: (_, _) =>
+                          Container(height: 0.6, color: tokens.borderSubtle),
                       itemBuilder: (context, index) {
                         final item = results.value[index];
                         final isInstalling = installingIds.value.contains(
@@ -1452,9 +1453,7 @@ class _SkillCard extends ConsumerWidget {
                 value: skill.enabled,
                 activeTrackColor: tokens.accent,
                 onChanged: (v) {
-                  ref
-                      .read(skillsProvider.notifier)
-                      .toggleEnabled(skill.id, v);
+                  ref.read(skillsProvider.notifier).toggleEnabled(skill.id, v);
                 },
               ),
             ],

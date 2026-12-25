@@ -237,52 +237,54 @@ class _AppShellState extends State<AppShell> {
                   },
                 ),
               ),
-          // 遮罩层：展开时拦截点击关闭抽屉
-          IgnorePointer(
-            ignoring: !widget.drawerOpen,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 220),
-              opacity: widget.drawerOpen ? 1.0 : 0.0,
-              child: GestureDetector(
-                onTap: () => widget.onDrawerChanged(false),
-                child: Container(color: tokens.backdropScrim),
-              ),
-            ),
-          ),
-          // 侧滑抽屉容器：支持向左拖动关闭
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            top: 0,
-            bottom: 0,
-            left: widget.drawerOpen ? 0 : -drawerWidth,
-            width: drawerWidth,
-            child: GestureDetector(
-              onHorizontalDragEnd: (details) {
-                if ((details.primaryVelocity ?? 0) < -250) {
-                  widget.onDrawerChanged(false);
-                }
-              },
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: tokens.sidebarBackground,
-                  boxShadow: widget.drawerOpen
-                      ? [
-                          BoxShadow(
-                            color: CupertinoColors.black.withValues(alpha: 0.2),
-                            blurRadius: 24,
-                            offset: const Offset(4, 0),
-                          ),
-                        ]
-                      : null,
+            // 遮罩层：展开时拦截点击关闭抽屉
+            IgnorePointer(
+              ignoring: !widget.drawerOpen,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 220),
+                opacity: widget.drawerOpen ? 1.0 : 0.0,
+                child: GestureDetector(
+                  onTap: () => widget.onDrawerChanged(false),
+                  child: Container(color: tokens.backdropScrim),
                 ),
-                child: SafeArea(right: false, child: widget.sidebar),
               ),
             ),
-          ),
-        ],
+            // 侧滑抽屉容器：支持向左拖动关闭
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              top: 0,
+              bottom: 0,
+              left: widget.drawerOpen ? 0 : -drawerWidth,
+              width: drawerWidth,
+              child: GestureDetector(
+                onHorizontalDragEnd: (details) {
+                  if ((details.primaryVelocity ?? 0) < -250) {
+                    widget.onDrawerChanged(false);
+                  }
+                },
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tokens.sidebarBackground,
+                    boxShadow: widget.drawerOpen
+                        ? [
+                            BoxShadow(
+                              color: CupertinoColors.black.withValues(
+                                alpha: 0.2,
+                              ),
+                              blurRadius: 24,
+                              offset: const Offset(4, 0),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: SafeArea(right: false, child: widget.sidebar),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 }

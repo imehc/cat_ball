@@ -300,11 +300,7 @@ class LineDiffEngine {
     if (aStart == aEnd) {
       for (var j = bStart; j < bEnd; j++) {
         out.add(
-          DiffLine(
-            kind: DiffLineKind.added,
-            text: b[j],
-            newLineNumber: j + 1,
-          ),
+          DiffLine(kind: DiffLineKind.added, text: b[j], newLineNumber: j + 1),
         );
       }
     } else if (bStart == bEnd) {
@@ -619,20 +615,12 @@ class LineDiffEngine {
     // 极端超大完全重写（> 10000 行且无任何唯一公共行）兜底
     for (var i = aStart; i < aEnd; i++) {
       out.add(
-        DiffLine(
-          kind: DiffLineKind.removed,
-          text: a[i],
-          oldLineNumber: i + 1,
-        ),
+        DiffLine(kind: DiffLineKind.removed, text: a[i], oldLineNumber: i + 1),
       );
     }
     for (var j = bStart; j < bEnd; j++) {
       out.add(
-        DiffLine(
-          kind: DiffLineKind.added,
-          text: b[j],
-          newLineNumber: j + 1,
-        ),
+        DiffLine(kind: DiffLineKind.added, text: b[j], newLineNumber: j + 1),
       );
     }
   }
@@ -996,11 +984,7 @@ class LineDiffEngine {
 
 /// 紧凑的 `+N -M` 文件改动统计徽标（GitHub / Cursor 风格）
 class DiffStatsBadge extends StatelessWidget {
-  const DiffStatsBadge({
-    super.key,
-    required this.added,
-    required this.removed,
-  });
+  const DiffStatsBadge({super.key, required this.added, required this.removed});
 
   final int added;
   final int removed;

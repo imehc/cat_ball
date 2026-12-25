@@ -343,10 +343,7 @@ class _MobileImageThumbTile extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: CupertinoColors.black.withValues(alpha: 0.72),
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: tokens.surface,
-                      width: 1.3,
-                    ),
+                    border: Border.all(color: tokens.surface, width: 1.3),
                   ),
                   alignment: Alignment.center,
                   child: const Icon(
@@ -561,11 +558,7 @@ Widget _buildAttachmentFileIcon({
       color: tokens.accent,
     );
   }
-  return Icon(
-    CupertinoIcons.doc_text,
-    size: size * 0.85,
-    color: tokens.accent,
-  );
+  return Icon(CupertinoIcons.doc_text, size: size * 0.85, color: tokens.accent);
 }
 
 /// 已发送消息中的附件展示网格（自动从本地沙盒加载缩略图与文档元数据）
@@ -841,14 +834,15 @@ class _ImageLightboxOverlayState extends State<_ImageLightboxOverlay>
     _items = List<LightboxImageItem>.from(widget.initialItems);
     _currentIndex = widget.initialIndex.clamp(0, _items.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
-    _zoomAnimController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    )..addListener(() {
-        final anim = _zoomAnimation;
-        if (anim == null || _items.isEmpty) return;
-        _controllerFor(_items[_currentIndex].id).value = anim.value;
-      });
+    _zoomAnimController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 220),
+        )..addListener(() {
+          final anim = _zoomAnimation;
+          if (anim == null || _items.isEmpty) return;
+          _controllerFor(_items[_currentIndex].id).value = anim.value;
+        });
   }
 
   @override

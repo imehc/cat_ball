@@ -309,117 +309,111 @@ class _AssistantEditorDialog extends HookConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-                  Text(
-                    isEditing ? l10n.editAssistant : l10n.addAssistant,
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.none,
-                    ),
+            Text(
+              isEditing ? l10n.editAssistant : l10n.addAssistant,
+              style: TextStyle(
+                color: tokens.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              l10n.assistantNameLabel,
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 6),
+            CupertinoTextField(
+              controller: nameCtrl,
+              placeholder: l10n.assistantNameHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              l10n.assistantDescLabel,
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 6),
+            CupertinoTextField(
+              controller: descCtrl,
+              placeholder: l10n.assistantDescHint,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              l10n.systemPromptLabel,
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 6),
+            CupertinoTextField(
+              controller: promptCtrl,
+              placeholder: l10n.systemPromptHint,
+              minLines: 4,
+              maxLines: 8,
+              padding: const EdgeInsets.all(10),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: CupertinoSlidingSegmentedControl<ThinkingEffort>(
+                groupValue: effort.value,
+                onValueChanged: (v) {
+                  if (v != null) effort.value = v;
+                },
+                children: {
+                  ThinkingEffort.off: Text(l10n.thinkingEffortOff),
+                  ThinkingEffort.low: Text(l10n.thinkingEffortLow),
+                  ThinkingEffort.medium: Text(l10n.thinkingEffortMedium),
+                  ThinkingEffort.high: Text(l10n.thinkingEffortHigh),
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                CupertinoButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(l10n.cancel),
+                ),
+                const SizedBox(width: 8),
+                CupertinoButton(
+                  color: tokens.accent,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                    l10n.assistantNameLabel,
+                  onPressed: handleSave,
+                  child: Text(
+                    l10n.save,
                     style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 12.5,
+                      color: tokens.onAccent,
                       fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.none,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  CupertinoTextField(
-                    controller: nameCtrl,
-                    placeholder: l10n.assistantNameHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    l10n.assistantDescLabel,
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  CupertinoTextField(
-                    controller: descCtrl,
-                    placeholder: l10n.assistantDescHint,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    l10n.systemPromptLabel,
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  CupertinoTextField(
-                    controller: promptCtrl,
-                    placeholder: l10n.systemPromptHint,
-                    minLines: 4,
-                    maxLines: 8,
-                    padding: const EdgeInsets.all(10),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CupertinoSlidingSegmentedControl<ThinkingEffort>(
-                      groupValue: effort.value,
-                      onValueChanged: (v) {
-                        if (v != null) effort.value = v;
-                      },
-                      children: {
-                        ThinkingEffort.off: Text(l10n.thinkingEffortOff),
-                        ThinkingEffort.low: Text(l10n.thinkingEffortLow),
-                        ThinkingEffort.medium: Text(l10n.thinkingEffortMedium),
-                        ThinkingEffort.high: Text(l10n.thinkingEffortHigh),
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      CupertinoButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(l10n.cancel),
-                      ),
-                      const SizedBox(width: 8),
-                      CupertinoButton(
-                        color: tokens.accent,
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                        onPressed: handleSave,
-                        child: Text(
-                          l10n.save,
-                          style: TextStyle(
-                            color: tokens.onAccent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                  ],
                 ),
               ],
             ),
-          ),
-        );
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -433,57 +433,60 @@ void main() {
       expect(models.map((m) => m.modelId).toList(), ['gemini-2.5-pro']);
     });
 
-    test('合并并行 functionResponse 到同一 user turn，并将 toolChoice=none 映射为 toolConfig.NONE', () {
-      final adapter = GeminiAdapter();
-      const req = LlmChatRequest(
-        modelId: 'gemini-2.5-pro',
-        messages: [
-          LlmMessageInput(role: 'user', text: '读取文档'),
-          LlmMessageInput(
-            role: 'assistant',
-            text: '',
-            toolCalls: [
-              LlmToolCallInput(id: 'g1', name: 'search', argumentsJson: '{}'),
-              LlmToolCallInput(id: 'g2', name: 'read', argumentsJson: '{}'),
-            ],
-          ),
-          LlmMessageInput(
-            role: 'tool',
-            text: 'hit',
-            toolCallId: 'g1',
-            toolName: 'search',
-          ),
-          LlmMessageInput(
-            role: 'tool',
-            text: 'doc',
-            toolCallId: 'g2',
-            toolName: 'read',
-          ),
-          LlmMessageInput(role: 'user', text: '请直接输出结论'),
-        ],
-        tools: [
-          LlmToolDefinition(
-            name: 'search',
-            description: 'search',
-            parametersSchema: {'type': 'object'},
-          ),
-        ],
-        toolChoice: 'none',
-      );
-      final body = adapter.buildRequestBody(req);
-      final contents = (body['contents'] as List<dynamic>)
-          .cast<Map<String, dynamic>>();
-      expect(contents.map((c) => c['role']).toList(), [
-        'user',
-        'model',
-        'user',
-      ]);
-      expect((contents[2]['parts'] as List<dynamic>).length, 3);
-      expect(
-        (body['toolConfig'] as Map<String, dynamic>)['functionCallingConfig'],
-        {'mode': 'NONE'},
-      );
-    });
+    test(
+      '合并并行 functionResponse 到同一 user turn，并将 toolChoice=none 映射为 toolConfig.NONE',
+      () {
+        final adapter = GeminiAdapter();
+        const req = LlmChatRequest(
+          modelId: 'gemini-2.5-pro',
+          messages: [
+            LlmMessageInput(role: 'user', text: '读取文档'),
+            LlmMessageInput(
+              role: 'assistant',
+              text: '',
+              toolCalls: [
+                LlmToolCallInput(id: 'g1', name: 'search', argumentsJson: '{}'),
+                LlmToolCallInput(id: 'g2', name: 'read', argumentsJson: '{}'),
+              ],
+            ),
+            LlmMessageInput(
+              role: 'tool',
+              text: 'hit',
+              toolCallId: 'g1',
+              toolName: 'search',
+            ),
+            LlmMessageInput(
+              role: 'tool',
+              text: 'doc',
+              toolCallId: 'g2',
+              toolName: 'read',
+            ),
+            LlmMessageInput(role: 'user', text: '请直接输出结论'),
+          ],
+          tools: [
+            LlmToolDefinition(
+              name: 'search',
+              description: 'search',
+              parametersSchema: {'type': 'object'},
+            ),
+          ],
+          toolChoice: 'none',
+        );
+        final body = adapter.buildRequestBody(req);
+        final contents = (body['contents'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        expect(contents.map((c) => c['role']).toList(), [
+          'user',
+          'model',
+          'user',
+        ]);
+        expect((contents[2]['parts'] as List<dynamic>).length, 3);
+        expect(
+          (body['toolConfig'] as Map<String, dynamic>)['functionCallingConfig'],
+          {'mode': 'NONE'},
+        );
+      },
+    );
   });
 
   group('OllamaAdapter', () {

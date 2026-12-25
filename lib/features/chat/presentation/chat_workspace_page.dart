@@ -532,178 +532,179 @@ class _WorkspaceMainArea extends HookConsumerWidget {
       child: Container(
         color: tokens.canvas,
         child: Column(
-        children: [
-          // 顶栏：桌面端无论宽屏还是窄屏均使用 DesktopTitleBar（确保预留 macOS 红绿灯安全区且空闲区可拖拽移动窗口）；仅移动端使用 CupertinoNavigationBar
-          if (isExpanded || PlatformUtils.isDesktop)
-            DesktopTitleBar(
-              reserveMacTrafficLightSpace: !isExpanded || sidebarCollapsed,
-              showBottomBorder: showChatList,
-              leading: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!isExpanded || sidebarCollapsed) ...[
-                    DesktopIconButton(
-                      icon: CupertinoIcons.sidebar_left,
-                      iconSize: 16.5,
-                      semanticLabel: l10n.toggleSidebar,
-                      onTap: onToggleSidebar,
-                    ),
-                    const SizedBox(width: 2),
-                    DesktopIconButton(
-                      icon: CupertinoIcons.square_pencil,
-                      iconSize: 16.5,
-                      semanticLabel: l10n.newChat,
-                      onTap: onNewChat,
-                    ),
-                    const SizedBox(width: 6),
+          children: [
+            // 顶栏：桌面端无论宽屏还是窄屏均使用 DesktopTitleBar（确保预留 macOS 红绿灯安全区且空闲区可拖拽移动窗口）；仅移动端使用 CupertinoNavigationBar
+            if (isExpanded || PlatformUtils.isDesktop)
+              DesktopTitleBar(
+                reserveMacTrafficLightSpace: !isExpanded || sidebarCollapsed,
+                showBottomBorder: showChatList,
+                leading: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!isExpanded || sidebarCollapsed) ...[
+                      DesktopIconButton(
+                        icon: CupertinoIcons.sidebar_left,
+                        iconSize: 16.5,
+                        semanticLabel: l10n.toggleSidebar,
+                        onTap: onToggleSidebar,
+                      ),
+                      const SizedBox(width: 2),
+                      DesktopIconButton(
+                        icon: CupertinoIcons.square_pencil,
+                        iconSize: 16.5,
+                        semanticLabel: l10n.newChat,
+                        onTap: onNewChat,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (showChatList && conversationWorkspace != null)
+                      _WorkspaceBreadcrumbChip(
+                        workspace: conversationWorkspace!,
+                        onTap: () =>
+                            onSelectWorkspace(conversationWorkspace!.id),
+                      ),
                   ],
-                  if (showChatList && conversationWorkspace != null)
-                    _WorkspaceBreadcrumbChip(
-                      workspace: conversationWorkspace!,
-                      onTap: () => onSelectWorkspace(conversationWorkspace!.id),
-                    ),
-                ],
-              ),
-              center: showChatList && activeConversation != null
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (ref.watch(
-                          generatingTitleIdsProvider.select(
-                            (ids) => ids.contains(activeConversation!.id),
-                          ),
-                        )) ...[
-                          const CupertinoActivityIndicator(radius: 6.5),
-                          const SizedBox(width: 7),
-                        ],
-                        Flexible(
-                          child: _EditableConversationTitle(
-                            key: ValueKey('title_${activeConversation!.id}'),
-                            title: activeConversation!.title,
-                            onSubmitted: handleRenameConversation,
-                          ),
-                        ),
-                      ],
-                    )
-                  : null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (PlatformUtils.isDesktop)
-                    Consumer(
-                      builder: (ctx, ref, _) {
-                        final art = ref.watch(activeArtifactPreviewProvider);
-                        if (!art.hasArtifact || art.isOpen) {
-                          return const SizedBox.shrink();
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: DesktopIconButton(
-                            icon: CupertinoIcons.sidebar_right,
-                            iconSize: 16,
-                            color: tokens.accent,
-                            semanticLabel:
-                                '${l10n.artifactPreviewButton} · ${art.payload!.title}',
-                            onTap: () => ref
-                                .read(activeArtifactPreviewProvider.notifier)
-                                .expand(),
-                          ),
-                        );
-                      },
-                    ),
-                  if (showChatList)
-                    DesktopIconButton(
-                      icon: CupertinoIcons.share,
-                      iconSize: 16,
-                      semanticLabel: l10n.exportMarkdown,
-                      onTap: handleExportMarkdown,
-                    ),
-                ],
-              ),
-            )
-          else
-            CupertinoNavigationBar(
-              backgroundColor: tokens.barBackground,
-              border: Border(
-                bottom: BorderSide(color: tokens.borderSubtle, width: 0.6),
-              ),
-              leading: CupertinoButton(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(44, 44),
-                onPressed: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  onToggleSidebar();
-                },
-                child: Icon(
-                  CupertinoIcons.sidebar_left,
-                  size: 21,
-                  color: tokens.textPrimary,
                 ),
-              ),
-              middle: _EditableConversationTitle(
-                key: ValueKey('m_title_${activeConversation?.id ?? 'new'}'),
-                title: activeConversation?.title ?? l10n.newChat,
-                onSubmitted: handleRenameConversation,
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (showChatList)
+                center: showChatList && activeConversation != null
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ref.watch(
+                            generatingTitleIdsProvider.select(
+                              (ids) => ids.contains(activeConversation!.id),
+                            ),
+                          )) ...[
+                            const CupertinoActivityIndicator(radius: 6.5),
+                            const SizedBox(width: 7),
+                          ],
+                          Flexible(
+                            child: _EditableConversationTitle(
+                              key: ValueKey('title_${activeConversation!.id}'),
+                              title: activeConversation!.title,
+                              onSubmitted: handleRenameConversation,
+                            ),
+                          ),
+                        ],
+                      )
+                    : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (PlatformUtils.isDesktop)
+                      Consumer(
+                        builder: (ctx, ref, _) {
+                          final art = ref.watch(activeArtifactPreviewProvider);
+                          if (!art.hasArtifact || art.isOpen) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: DesktopIconButton(
+                              icon: CupertinoIcons.sidebar_right,
+                              iconSize: 16,
+                              color: tokens.accent,
+                              semanticLabel:
+                                  '${l10n.artifactPreviewButton} · ${art.payload!.title}',
+                              onTap: () => ref
+                                  .read(activeArtifactPreviewProvider.notifier)
+                                  .expand(),
+                            ),
+                          );
+                        },
+                      ),
+                    if (showChatList)
+                      DesktopIconButton(
+                        icon: CupertinoIcons.share,
+                        iconSize: 16,
+                        semanticLabel: l10n.exportMarkdown,
+                        onTap: handleExportMarkdown,
+                      ),
+                  ],
+                ),
+              )
+            else
+              CupertinoNavigationBar(
+                backgroundColor: tokens.barBackground,
+                border: Border(
+                  bottom: BorderSide(color: tokens.borderSubtle, width: 0.6),
+                ),
+                leading: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 44),
+                  onPressed: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    onToggleSidebar();
+                  },
+                  child: Icon(
+                    CupertinoIcons.sidebar_left,
+                    size: 21,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+                middle: _EditableConversationTitle(
+                  key: ValueKey('m_title_${activeConversation?.id ?? 'new'}'),
+                  title: activeConversation?.title ?? l10n.newChat,
+                  onSubmitted: handleRenameConversation,
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showChatList)
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(38, 44),
+                        onPressed: handleExportMarkdown,
+                        child: Icon(
+                          CupertinoIcons.share,
+                          size: 19,
+                          color: tokens.textPrimary,
+                        ),
+                      ),
                     CupertinoButton(
                       padding: EdgeInsets.zero,
                       minimumSize: const Size(38, 44),
-                      onPressed: handleExportMarkdown,
+                      onPressed: onNewChat,
                       child: Icon(
-                        CupertinoIcons.share,
-                        size: 19,
+                        CupertinoIcons.square_pencil,
+                        size: 20,
                         color: tokens.textPrimary,
                       ),
                     ),
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(38, 44),
-                    onPressed: onNewChat,
-                    child: Icon(
-                      CupertinoIcons.square_pencil,
-                      size: 20,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
 
-          // 主内容区
-          if (showChatList) ...[
-            Expanded(
-              child: MessageListView(
-                conversationId: convId,
-                messages: messages,
-                branchState: activeBranchState,
-                streamingMessage: streamingMessage,
+            // 主内容区
+            if (showChatList) ...[
+              Expanded(
+                child: MessageListView(
+                  conversationId: convId,
+                  messages: messages,
+                  branchState: activeBranchState,
+                  streamingMessage: streamingMessage,
+                ),
               ),
-            ),
-            SafeArea(top: false, child: Center(child: composer)),
-          ] else if (activeWorkspace != null) ...[
-            Expanded(
-              child: _WorkspaceOverviewBody(
-                workspace: activeWorkspace!,
-                composer: composer,
-                onSelectConversation: onSelectConversation,
+              SafeArea(top: false, child: Center(child: composer)),
+            ] else if (activeWorkspace != null) ...[
+              Expanded(
+                child: _WorkspaceOverviewBody(
+                  workspace: activeWorkspace!,
+                  composer: composer,
+                  onSelectConversation: onSelectConversation,
+                ),
               ),
-            ),
-          ] else ...[
-            Expanded(
-              child: _CenteredNewChatBody(
-                hasModel: activeModel != null,
-                composer: composer,
-                onOpenProviderSettings: onOpenProviderSettings,
+            ] else ...[
+              Expanded(
+                child: _CenteredNewChatBody(
+                  hasModel: activeModel != null,
+                  composer: composer,
+                  onOpenProviderSettings: onOpenProviderSettings,
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
     );
   }
 }
@@ -1100,11 +1101,7 @@ class _WorkspaceOverviewBody extends HookConsumerWidget {
         children: [
           Row(
             children: [
-              Icon(
-                CupertinoIcons.folder_fill,
-                size: 24,
-                color: tokens.accent,
-              ),
+              Icon(CupertinoIcons.folder_fill, size: 24, color: tokens.accent),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1204,10 +1201,7 @@ class _WorkspaceOverviewBody extends HookConsumerWidget {
                   Text(
                     l10n.workspaceEmptyChats,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: tokens.textTertiary,
-                      fontSize: 13,
-                    ),
+                    style: TextStyle(color: tokens.textTertiary, fontSize: 13),
                   ),
                 ],
               ),

@@ -86,21 +86,18 @@ class VoiceTranscriptionService {
 
     _amplitudeSub = _recorder
         .onAmplitudeChanged(const Duration(milliseconds: 100))
-        .listen(
-          (amp) {
-            // 不支持音量采样的平台会恒返回 0.0；真实麦克风采样值为负 dBFS
-            if (amp.current < 0) {
-              _validMeterCount++;
-              if (amp.current > _peakDb) {
-                _peakDb = amp.current;
-              }
-              if (amp.current > -40.0) {
-                _voicedFrameCount++;
-              }
+        .listen((amp) {
+          // 不支持音量采样的平台会恒返回 0.0；真实麦克风采样值为负 dBFS
+          if (amp.current < 0) {
+            _validMeterCount++;
+            if (amp.current > _peakDb) {
+              _peakDb = amp.current;
             }
-          },
-          onError: (_) {},
-        );
+            if (amp.current > -40.0) {
+              _voicedFrameCount++;
+            }
+          }
+        }, onError: (_) {});
   }
 
   /// 开始录音（自动检查麦克风权限，使用 16kHz 单声道低码率 AAC 加快上传与识别；macOS 异常时回退至 16kHz WAV）

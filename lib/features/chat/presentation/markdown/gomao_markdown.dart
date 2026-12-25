@@ -175,10 +175,8 @@ class _GomaoMarkdownBodyState extends State<GomaoMarkdownBody> {
           ),
         ),
         ImgConfig(
-          builder: (url, attributes) => _GomaoMarkdownImage(
-            url: url,
-            alt: attributes['alt'] ?? '',
-          ),
+          builder: (url, attributes) =>
+              _GomaoMarkdownImage(url: url, alt: attributes['alt'] ?? ''),
         ),
       ],
     );
@@ -264,10 +262,7 @@ class _GomaoCodeBlockWrapperState extends State<_GomaoCodeBlockWrapper> {
         : null;
     final previewPayload = isDiffBlock
         ? null
-        : ArtifactPreviewPayload.tryFromCodeBlock(
-            widget.code,
-            widget.language,
-          );
+        : ArtifactPreviewPayload.tryFromCodeBlock(widget.code, widget.language);
 
     // 可预览产物（HTML / Mermaid / SVG）默认以 ChatGPT Canvas 风格紧凑折叠卡片呈现，
     // 既避免数百行 HTML 刷屏卡顿，也支持点击整卡打开右侧分栏预览，或展开查看代码（右下角附悬浮「预览」按钮）
@@ -398,8 +393,7 @@ class _GomaoCodeBlockWrapperState extends State<_GomaoCodeBlockWrapper> {
         }
 
         final artState = ref.watch(activeArtifactPreviewProvider);
-        final isActivePreview =
-            artState.isOpen && artState.payload == payload;
+        final isActivePreview = artState.isOpen && artState.payload == payload;
 
         void handleOpenPreview() {
           if (widget.isIncomplete) return;
@@ -706,7 +700,9 @@ class _GomaoMarkdownImage extends StatelessWidget {
     final meta = trimmed.substring(0, commaIdx).toLowerCase();
     if (!meta.contains(';base64')) return null;
     try {
-      final b64 = trimmed.substring(commaIdx + 1).replaceAll(RegExp(r'\s+'), '');
+      final b64 = trimmed
+          .substring(commaIdx + 1)
+          .replaceAll(RegExp(r'\s+'), '');
       return base64Decode(b64);
     } catch (_) {
       return null;
@@ -792,11 +788,7 @@ class _GomaoMarkdownImage extends StatelessWidget {
                 sizeBytes: dataBytes.length,
               );
             } else {
-              showImageLightbox(
-                context,
-                imageUrl: trimmedUrl,
-                fileName: label,
-              );
+              showImageLightbox(context, imageUrl: trimmedUrl, fileName: label);
             }
           },
           child: ConstrainedBox(

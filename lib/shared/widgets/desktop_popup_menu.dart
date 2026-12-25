@@ -9,11 +9,7 @@ import 'package:flutter/services.dart';
 
 /// 专用 MCP 连接器/插件图标（替代普通链接图标，清晰表达工具连接能力）
 class McpConnectorIcon extends StatelessWidget {
-  const McpConnectorIcon({
-    super.key,
-    this.size = 15,
-    required this.color,
-  });
+  const McpConnectorIcon({super.key, this.size = 15, required this.color});
 
   final double size;
   final Color color;
@@ -164,7 +160,9 @@ Future<T?> showDesktopPopupMenu<T>({
       ? (screenSize.height - anchorRect.top + gap)
       : null;
   final maxHeight =
-      (openAbove ? (anchorRect.top - gap - 12) : (screenSize.height - anchorRect.bottom - gap - 12))
+      (openAbove
+              ? (anchorRect.top - gap - 12)
+              : (screenSize.height - anchorRect.bottom - gap - 12))
           .clamp(140.0, 460.0);
 
   return showGeneralDialog<T>(
@@ -365,7 +363,10 @@ class _CascadingPopupOverlayState<T> extends State<_CascadingPopupOverlay<T>> {
     if (left + subWidth > screen.width - 12) {
       left = sub.parentMenuRect.left - subWidth - 4;
     }
-    left = left.clamp(12.0, (screen.width - subWidth - 12.0).clamp(12.0, screen.width));
+    left = left.clamp(
+      12.0,
+      (screen.width - subWidth - 12.0).clamp(12.0, screen.width),
+    );
 
     // 垂直对齐到触发的父菜单行，底部不溢出窗口
     final desiredTop = sub.parentRowRect.top - 5;
@@ -375,7 +376,10 @@ class _CascadingPopupOverlayState<T> extends State<_CascadingPopupOverlay<T>> {
     if (overflowBottom > 0) {
       bottom = 12.0;
     } else {
-      top = desiredTop.clamp(12.0, (screen.height - 80).clamp(12.0, screen.height));
+      top = desiredTop.clamp(
+        12.0,
+        (screen.height - 80).clamp(12.0, screen.height),
+      );
     }
     final maxHeight = (screen.height - 28).clamp(140.0, 420.0);
 
@@ -427,7 +431,8 @@ class _DesktopPopupMenuSurface<T> extends StatefulWidget {
     List<DesktopMenuItem<T>> children,
     Rect rowRect,
     Rect menuRect,
-  ) onOpenSubmenu;
+  )
+  onOpenSubmenu;
   final ValueChanged<T> onSelected;
 
   @override
@@ -562,11 +567,11 @@ class _DesktopMenuItemTileState<T> extends State<_DesktopMenuItemTile<T>> {
     final fg = !item.enabled
         ? tokens.textTertiary
         : item.color ??
-            (item.isDestructive
-                ? tokens.danger
-                : item.isSelected
-                ? tokens.accent
-                : tokens.textPrimary);
+              (item.isDestructive
+                  ? tokens.danger
+                  : item.isSelected
+                  ? tokens.accent
+                  : tokens.textPrimary);
     final hasSubtitle = item.subtitle != null && item.subtitle!.isNotEmpty;
     final highlighted = item.enabled && (_hovered || widget.isSubmenuOpen);
 

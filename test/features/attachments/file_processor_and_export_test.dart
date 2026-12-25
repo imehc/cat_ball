@@ -261,7 +261,9 @@ void main() {
         isEmpty,
       );
       expect(
-        VoiceTranscriptionService.filterWhisperHallucination('帮我分析这个 Flutter 项目'),
+        VoiceTranscriptionService.filterWhisperHallucination(
+          '帮我分析这个 Flutter 项目',
+        ),
         '帮我分析这个 Flutter 项目',
       );
     });

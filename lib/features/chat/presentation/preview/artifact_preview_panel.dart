@@ -880,11 +880,7 @@ class _UnsupportedWebViewFallback extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                CupertinoIcons.globe,
-                size: 32,
-                color: tokens.accent,
-              ),
+              Icon(CupertinoIcons.globe, size: 32, color: tokens.accent),
               const SizedBox(height: 12),
               Text(
                 l10n.artifactWebViewFallbackTitle,
@@ -1036,9 +1032,7 @@ class _ArtifactCodeViewState extends State<_ArtifactCodeView> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final isDark = context.isDark;
-    final theme = isDark
-        ? PreConfig.darkConfig.theme
-        : const PreConfig().theme;
+    final theme = isDark ? PreConfig.darkConfig.theme : const PreConfig().theme;
     final digits = _lines.length.toString().length.clamp(2, 5);
     final gutterW = (digits * 7.4 + 14.0).clamp(32.0, 56.0);
     // 注意：此处不设 color，避免 highLightSpans 内部 `nodeStyle.merge(textStyle)` 覆盖掉语法高亮颜色；

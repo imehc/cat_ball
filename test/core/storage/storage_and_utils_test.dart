@@ -163,39 +163,42 @@ void main() {
   });
 
   group('桌面跨平台路径与字体适配', () {
-    test('ChatWorkspace.formatDisplayDirectory 兼容 macOS/Linux HOME 与 Windows USERPROFILE', () {
-      expect(
-        ChatWorkspace.formatDisplayDirectory(
-          '/Users/alice/projects/gomao',
-          homeOverride: '/Users/alice',
-        ),
-        '~/projects/gomao',
-      );
-      // 防止前缀相近的其他用户名被错误折叠
-      expect(
-        ChatWorkspace.formatDisplayDirectory(
+    test(
+      'ChatWorkspace.formatDisplayDirectory 兼容 macOS/Linux HOME 与 Windows USERPROFILE',
+      () {
+        expect(
+          ChatWorkspace.formatDisplayDirectory(
+            '/Users/alice/projects/gomao',
+            homeOverride: '/Users/alice',
+          ),
+          '~/projects/gomao',
+        );
+        // 防止前缀相近的其他用户名被错误折叠
+        expect(
+          ChatWorkspace.formatDisplayDirectory(
+            '/Users/alice2/projects/gomao',
+            homeOverride: '/Users/alice',
+          ),
           '/Users/alice2/projects/gomao',
-          homeOverride: '/Users/alice',
-        ),
-        '/Users/alice2/projects/gomao',
-      );
-      // Windows 路径大小写不敏感匹配与边界检查
-      expect(
-        ChatWorkspace.formatDisplayDirectory(
-          r'c:\Users\Alice\Code\gomao',
-          homeOverride: r'C:\Users\alice\',
-        ),
-        r'~\Code\gomao',
-      );
-      expect(
-        ChatWorkspace.formatDisplayDirectory(
+        );
+        // Windows 路径大小写不敏感匹配与边界检查
+        expect(
+          ChatWorkspace.formatDisplayDirectory(
+            r'c:\Users\Alice\Code\gomao',
+            homeOverride: r'C:\Users\alice\',
+          ),
+          r'~\Code\gomao',
+        );
+        expect(
+          ChatWorkspace.formatDisplayDirectory(
+            r'C:\Users\AliceBackup\Code',
+            homeOverride: r'C:\Users\Alice',
+          ),
           r'C:\Users\AliceBackup\Code',
-          homeOverride: r'C:\Users\Alice',
-        ),
-        r'C:\Users\AliceBackup\Code',
-      );
-      expect(AppTheme.monoFontFamily, isNotEmpty);
-      expect(AppTheme.monoFontFamilyFallback, isNotEmpty);
-    });
+        );
+        expect(AppTheme.monoFontFamily, isNotEmpty);
+        expect(AppTheme.monoFontFamilyFallback, isNotEmpty);
+      },
+    );
   });
 }
