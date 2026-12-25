@@ -1,66 +1,40 @@
-import 'package:flutter/material.dart';
-
+import 'package:cat_ball/app/app.dart';
+import 'package:cat_ball/core/database/database_providers.dart';
+import 'package:cat_ball/core/logging/app_logger.dart';
+import 'package:cat_ball/core/utils/platform_utils.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'injection.dart';
-import 'intl.dart';
-import 'router.dart';
-import 'states/settings_state.dart';
-import 'theme.dart';
-import 'utils.dart';
-import 'services/local_store.dart';
-
-void main() async {
+/// Gomao（戈矛）应用启动入口
+///
+/// 按顺序完成：绑定初始化 -> 全局未捕获异常日志兜底 -> 桌面窗口/移动端系统栏初始化
+/// -> `SharedPreferences` 预加载 -> 注入 `ProviderScope` 启动根组件。
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // 初始化系统UI设置
-  initSystemUI();
-  
-  await LocalStoreService.init();
-  await setupDatabse();
-  await chatService.loadConfig();
-  initWindow();
-  runApp(const ProviderScope(
-    child: MyApp(),
-  ));
-}
 
-class MyApp extends HookConsumerWidget {
-  const MyApp({super.key});
+  // 兜底捕获 Flutter 框架与异步未处理异常，统一输出脱敏日志
+  FlutterError.onError = (details) {
+    AppLogger.error('Flutter 框架未捕获异常', details.exception, details.stack);
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    AppLogger.error('异步未捕获异常', error, stack);
+    return true;
+  };
 
-  // This widget is the root of your application.
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingStateProvider).valueOrNull;
-    final themeMode = settings?.appTheme ?? ThemeMode.system;
-    
-    // 根据主题模式设置系统UI样式
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final brightness = _getBrightness(themeMode, context);
-      setSystemUIOverlayStyle(brightness);
-    });
-    
-    return MaterialApp.router(
-      debugShowCheckedModeBanner: false,
-      title: '猫球',
-      theme: lightThemeData,
-      darkTheme: darkThemeData,
-      themeMode: themeMode,
-      localizationsDelegates: AppIntl.localizationsDelegates,
-      supportedLocales: AppIntl.supportedLocales,
-      locale: settings?.locale,
-      routerConfig: router,
-    );
-  }
-  
-  Brightness _getBrightness(ThemeMode themeMode, BuildContext context) {
-    switch (themeMode) {
-      case ThemeMode.light:
-        return Brightness.light;
-      case ThemeMode.dark:
-        return Brightness.dark;
-      case ThemeMode.system:
-        return MediaQuery.platformBrightnessOf(context);
-    }
-  }
+  PlatformUtils.initMobileSystemUI();
+  await PlatformUtils.initDesktopWindow();
+
+  final sharedPreferences = await SharedPreferences.getInstance();
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(sharedPreferences),
+      ],
+      child: const GomaoApp(),
+    ),
+  );
 }

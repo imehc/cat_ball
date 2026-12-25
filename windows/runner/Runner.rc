@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "catBall" "\0"
+            VALUE "CompanyName", "Gomao" "\0"
+            VALUE "FileDescription", "Gomao AI Client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "catBall" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2023 com.example. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Gomao. All rights reserved." "\0"
             VALUE "OriginalFilename", "catBall.exe" "\0"
-            VALUE "ProductName", "catBall" "\0"
+            VALUE "ProductName", "Gomao" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

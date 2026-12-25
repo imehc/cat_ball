@@ -8,9 +8,9 @@
 PRODUCT_NAME = catBall
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.catBall
+PRODUCT_BUNDLE_IDENTIFIER = com.imehc.gomao
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2023 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 imehc. All rights reserved.
 
-MACOSX_DEPLOYMENT_TARGET = 10.15
+MACOSX_DEPLOYMENT_TARGET = 12.0

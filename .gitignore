@@ -44,6 +44,9 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/key.properties
+/android/app/*.jks
+/android/app/*.keystore
 
 # env
 .env
@@ -63,3 +66,12 @@ test/images_test.dart
 lib/l10n/app_localizations.dart
 lib/l10n/app_localizations_zh.dart
 lib/l10n/app_localizations_en.dart
+
+docs/
+
+# AI Agent Skills 文档（通过 skills-lock.json + scripts/skills.sh 按需拉取，保留 skills-lock.json）
+.claude/skills/
+.agents/
+!skills-lock.json
+# Widget Preview related
+.widget_preview/

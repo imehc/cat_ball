@@ -1,0 +1,59 @@
+name: Setup Flutter and Codegen
+description: Install Flutter SDK, fetch dependencies, optionally check formatting, and generate code.
+
+inputs:
+  flutter-version:
+    description: Flutter SDK version to install
+    required: true
+  check-format:
+    description: Run dart format verification before code generation
+    required: false
+    default: "false"
+  generate-code:
+    description: Run l10n, spider, and build_runner code generation
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: ${{ inputs.flutter-version }}
+        channel: stable
+        cache: true
+
+    - name: Install dependencies
+      shell: bash
+      run: flutter pub get
+
+    - name: Check Dart formatting
+      if: inputs.check-format == 'true'
+      shell: bash
+      run: dart format --output=none --set-exit-if-changed lib test
+
+    - name: Create placeholder .env for CI
+      if: inputs.generate-code == 'true'
+      shell: bash
+      run: |
+        if [ ! -f .env ]; then
+          printf 'OPENAI_API_KEY=ci-placeholder\nBASE_URL=\n' > .env
+        fi
+
+    - name: Generate l10n files
+      if: inputs.generate-code == 'true'
+      shell: bash
+      run: flutter gen-l10n
+
+    - name: Generate asset references (spider)
+      if: inputs.generate-code == 'true'
+      shell: bash
+      run: |
+        dart pub global activate spider
+        dart pub global run spider build
+
+    - name: Run build_runner
+      if: inputs.generate-code == 'true'
+      shell: bash
+      run: dart run build_runner build --delete-conflicting-outputs

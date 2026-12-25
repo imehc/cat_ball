@@ -1,139 +1,97 @@
-# 猫球 (Cat Ball)
+# Gomao（戈矛）
 
-一个基于 Flutter 的聊天应用，支持与 ChatGPT 进行对话。
+基于 Flutter 的跨平台 AI 客户端（macOS / Windows / Linux / iOS / Android）。
 
-## 功能特性
+## 目录结构
 
-- 💬 与 ChatGPT 进行实时对话
-- 🎤 语音输入支持
-- 🌙 深色/浅色主题切换
-- 📱 多平台支持 (iOS, Android, Web, Desktop)
-- 📝 聊天记录管理
-- 🔄 消息编辑功能
-- 📤 聊天记录导出 (Markdown, 图片)
-- 🌍 多语言支持 (中文, 英文)
-
-## 消息编辑功能
-
-### 如何编辑消息
-
-1. **长按编辑**: 长按任何你发送的消息气泡，即可进入编辑模式
-2. **点击编辑按钮**: 点击消息下方的编辑图标进入编辑模式
-3. **编辑内容**: 在输入框中修改消息内容
-4. **保存更改**: 点击保存按钮或按回车键保存修改
-5. **取消编辑**: 点击取消按钮退出编辑模式
-
-### 编辑功能特点
-
-- ✅ 只支持编辑用户发送的消息
-- ✅ 编辑后消息时间戳会自动更新
-- ✅ 支持取消编辑操作
-- ✅ 编辑时输入框会显示当前消息内容
-- ✅ 支持删除消息功能
+```text
+.
+├── .github/workflows/           # CI、依赖自动更新与多平台 Release 流水线
+├── android/                     # Android 原生工程
+├── ios/                         # iOS 原生工程
+├── macos/                       # macOS 原生工程
+├── windows/                     # Windows 原生工程
+├── linux/                       # Linux 原生工程
+├── assets/                      # 图标、启动页与品牌资源
+├── scripts/                     # 品牌资源生成与 Skills 同步脚本
+├── lib/
+│   ├── main.dart                # 应用入口
+│   ├── app/                     # 根组件、路由（go_router）与主题令牌
+│   │   └── theme/               # 断点、色板令牌与 Cupertino 主题
+│   ├── core/                    # 底层基础设施
+│   │   ├── database/            # Drift SQLite 表定义、DAO 与 FTS5 索引
+│   │   ├── logging/             # 脱敏日志工具
+│   │   ├── network/             # Dio 工厂、SSE/NDJSON 解析与统一异常
+│   │   ├── storage/             # 附件存储、安全密钥库、偏好设置与书签
+│   │   └── utils/               # 平台适配、SemVer 与文本工具
+│   ├── protocols/               # 多协议大模型适配层
+│   │   ├── adapters/            # OpenAI Chat/Responses、Anthropic、Gemini、Ollama
+│   │   ├── parsers/             # <think> 思维链流式解析器
+│   │   └── presets/             # 服务商与模型预设
+│   ├── features/                # 业务模块（按领域分包）
+│   │   ├── chat/                # 对话控制器、分支树、工作区与主界面
+│   │   │   ├── application/     # 流式推理调度、会话状态与语音/导出服务
+│   │   │   ├── domain/          # 消息块、分支树、会话参数与工作区模型
+│   │   │   └── presentation/    # composer / markdown / messages / preview / sidebar
+│   │   ├── providers/           # 服务商与模型管理
+│   │   ├── assistants/          # 助手预设管理
+│   │   ├── attachments/         # 文件/图片/PDF 处理与预览组件
+│   │   ├── tools/               # MCP 客户端、Skills 注册表与内置文件工具
+│   │   ├── settings/            # 通用设置、缓存清理、备份与 WebDAV 同步
+│   │   └── update/              # GitHub Releases 检查、校验与安装引导
+│   ├── shared/                  # 跨模块通用组件（AppShell、顶栏、弹窗、Diff）
+│   ├── l10n/                    # 多语言 ARB 与生成代码（zh / en）
+│   └── resources/               # 静态资源索引
+└── test/                        # 单元测试与 Widget 测试（与 lib/ 结构镜像）
+```
 
 ## 开发环境
 
-- Flutter 3.0+
-- Dart 3.0+
-- Android Studio / VS Code
+- Flutter `3.50+`（CI 使用 `3.50.3`）
+- Dart `3.11+`
+- Linux 构建需安装系统依赖：
+  ```bash
+  sudo apt-get install -y clang cmake ninja-build pkg-config \
+    libgtk-3-dev libx11-dev libxi-dev liblzma-dev libsecret-1-dev \
+    libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+  ```
 
-## 安装和运行
+## 快速开始
 
-1. 克隆项目
 ```bash
-git clone <repository-url>
-cd cat_ball
-```
+git clone https://github.com/imehc/gomao.git
+cd gomao
 
-2. 安装依赖
-```bash
 flutter pub get
+flutter gen-l10n
+flutter run -d macos
 ```
 
-3. 创建指定平台支持
-```bash
-flutter create --platforms [平台] .
-```
-
-4. 运行应用
-```bash
-flutter run
-```
-
-## 配置
-
-### 应用配置
-
-在首次使用前，需要在设置中配置：
-
-1. **API Key**: 输入你的 OpenAI API Key
-2. **服务地址**: 可选，配置反向代理地址
-
-### Android 应用签名配置
-
-如果要发布 Android 应用到 Google Play Store，需要配置应用签名：
-
-#### 1. 生成签名证书
-
-**macOS/Linux:**
-```bash
-keytool -genkey -v -keystore ~/catBall-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
-```
-
-**Windows:**
-```bash
-keytool -genkey -v -keystore D:\project\flutter\chatgpt\catBall-keystore.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias catBall
-```
-
-#### 2. 创建 key.properties 文件
-
-在 `android/` 目录下创建 `key.properties` 文件：
-
-```properties
-storePassword=your_store_password
-keyPassword=your_key_password
-keyAlias=catBall
-storeFile=/path/to/your/catBall-keystore.jks
-```
-
-**示例配置：**
-```properties
-storePassword=catball
-keyPassword=catball
-keyAlias=catBall
-storeFile=/Users/username/catBall-keystore.jks
-```
-
-#### 3. 更新 build.gradle.kts
-
-在 `android/app/build.gradle.kts` 中添加签名配置：
-
-```kotlin
-android {
-    // ... 其他配置 ...
-    
-    signingConfigs {
-        create("release") {
-            keyAlias = "catBall"
-            keyPassword = "your_key_password"
-            storeFile = file("/path/to/your/catBall-keystore.jks")
-            storePassword = "your_store_password"
-        }
-    }
-    
-    buildTypes {
-        release {
-            signingConfig = signingConfigs.getByName("release")
-        }
-    }
-}
-```
-
-#### 4. 构建发布版本
+### 常用命令
 
 ```bash
-flutter build apk --release
+# 代码生成（修改 Drift / Riverpod / Freezed 后执行）
+make build-runner
+
+# 格式、静态分析与测试（与 CI 门禁一致）
+dart format --output=none --set-exit-if-changed lib/ test/
+flutter analyze --fatal-infos --fatal-warnings
+flutter test
 ```
+
+## 发布与签名
+
+推送 `v*` 标签自动触发 `.github/workflows/release.yml` 构建全平台产物并发布至 GitHub Releases：
+
+```bash
+git tag v2.0.0
+git push origin v2.0.0
+```
+
+### Android 签名配置
+
+- 本地打包：在 `android/key.properties` 填写 `storePassword`、`keyPassword`、`keyAlias`、`storeFile`（已忽略提交；未配置时自动回退 debug 签名）。
+- GitHub Actions：在仓库 Secrets 配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
 
 ## 许可证
 
