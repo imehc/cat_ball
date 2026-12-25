@@ -24,14 +24,14 @@ runs:
         channel: stable
         cache: true
 
+    - name: Install dependencies
+      shell: bash
+      run: flutter pub get
+
     - name: Check Dart formatting
       if: inputs.check-format == 'true'
       shell: bash
       run: dart format --output=none --set-exit-if-changed lib test
-
-    - name: Install dependencies
-      shell: bash
-      run: flutter pub get
 
     - name: Create placeholder .env for CI
       if: inputs.generate-code == 'true'

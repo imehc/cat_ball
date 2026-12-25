@@ -31,20 +31,24 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Configure Android release signing (optional secrets)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-          cat <<EOF > android/key.properties
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
           storePassword=$ANDROID_KEYSTORE_PASSWORD
           keyPassword=$ANDROID_KEY_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           storeFile=upload-keystore.jks
           EOF
+            echo "Android release signing configured."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; falling back to debug signing."
+          fi
       - name: Build release APK (arm64 + universal)
         run: |
           flutter build apk --release --split-per-abi
@@ -97,36 +101,36 @@ jobs:
             $iscc = Get-Command "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           if ($iscc) {
-            $tag = "${{ inputs.tag || github.ref_name }}".TrimStart('v')
+            $tag = "${{ github.event.inputs.tag || github.ref_name }}".TrimStart('v')
             if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "2.0.0" }
-            $iss = @"
-          [Setup]
-          AppId={{7B6F1F18-6E63-4B09-9A63-52B118E1A7C2}
-          AppName=Gomao
-          AppVersion=$tag
-          DefaultDirName={autopf}\Gomao
-          DefaultGroupName=Gomao
-          UninstallDisplayIcon={app}\catBall.exe
-          OutputDir=release-assets
-          OutputBaseFilename=gomao-windows-x64-setup
-          Compression=lzma2
-          SolidCompression=yes
-          PrivilegesRequired=lowest
-          PrivilegesRequiredOverridesAllowed=dialog
-          ArchitecturesInstallIn64BitMode=x64compatible
-          CloseApplications=yes
-
-          [Files]
-          Source: "build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-          [Icons]
-          Name: "{autoprograms}\Gomao"; Filename: "{app}\catBall.exe"
-          Name: "{autodesktop}\Gomao"; Filename: "{app}\catBall.exe"
-
-          [Run]
-          Filename: "{app}\catBall.exe"; Description: "Launch Gomao"; Flags: nowait postinstall skipifsilent
-          "@
-            Set-Content -Path installer.iss -Value $iss -Encoding UTF8
+            $issLines = @(
+              '[Setup]',
+              'AppId={{7B6F1F18-6E63-4B09-9A63-52B118E1A7C2}',
+              'AppName=Gomao',
+              "AppVersion=$tag",
+              'DefaultDirName={autopf}\Gomao',
+              'DefaultGroupName=Gomao',
+              'UninstallDisplayIcon={app}\catBall.exe',
+              'OutputDir=release-assets',
+              'OutputBaseFilename=gomao-windows-x64-setup',
+              'Compression=lzma2',
+              'SolidCompression=yes',
+              'PrivilegesRequired=lowest',
+              'PrivilegesRequiredOverridesAllowed=dialog',
+              'ArchitecturesInstallIn64BitMode=x64compatible',
+              'CloseApplications=yes',
+              '',
+              '[Files]',
+              'Source: "build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs',
+              '',
+              '[Icons]',
+              'Name: "{autoprograms}\Gomao"; Filename: "{app}\catBall.exe"',
+              'Name: "{autodesktop}\Gomao"; Filename: "{app}\catBall.exe"',
+              '',
+              '[Run]',
+              'Filename: "{app}\catBall.exe"; Description: "Launch Gomao"; Flags: nowait postinstall skipifsilent'
+            )
+            Set-Content -Path installer.iss -Value ($issLines -join "`r`n") -Encoding UTF8
             & $iscc.Source installer.iss
           }
       - uses: actions/upload-artifact@v4
@@ -177,7 +181,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           gh release create "$TAG_NAME" artifacts/* \
             --title "Gomao $TAG_NAME" \
